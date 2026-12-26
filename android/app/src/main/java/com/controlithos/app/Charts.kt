@@ -50,16 +50,17 @@ fun RingGauge(
     progress: Float,
     color: Color,
     size: Dp,
-    trackColor: Color = MythLine,
+    trackColor: Color? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val track = trackColor ?: MythLine
     Box(modifier = Modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.matchParentSize()) {
             val stroke = 7.dp.toPx()
             val inset = stroke / 2f
             val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
             drawArc(
-                color = trackColor.copy(alpha = 0.55f),
+                color = track.copy(alpha = 0.55f),
                 startAngle = -90f,
                 sweepAngle = 360f,
                 useCenter = false,

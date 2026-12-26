@@ -1,7 +1,6 @@
 ﻿package com.controlithos.app
 
 import android.Manifest
-import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -10,7 +9,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +34,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -51,9 +51,7 @@ class MainActivity : ComponentActivity() {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         setContent {
-            MythosTheme {
-                ControlithosApp()
-            }
+            ControlithosRoot()
         }
     }
 
@@ -64,11 +62,31 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun ControlithosRoot() {
+    val context = LocalContext.current.applicationContext
+    val store = remember { ProfileStore(context) }
+    var themeKey by remember { mutableStateOf(store.getSetting("theme", AppTheme.ABYSS.key)) }
+
+    MythosTheme(themeKey) {
+        MythSystemBars()
+        MythBackdrop {
+            ControlithosApp(
+                store = store,
+                themeKey = themeKey,
+                onThemeChange = { key ->
+                    store.setSetting("theme", key)
+                    themeKey = key
+                },
+            )
+        }
+    }
+}
+
+@Composable
 private fun SplashScreen() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MythInk)
             .systemBarsPadding(),
         contentAlignment = Alignment.Center,
     ) {
@@ -103,17 +121,33 @@ private fun SplashScreen() {
 }
 
 @Composable
-private fun ControlithosApp() {
+private fun ControlithosApp(
+    store: ProfileStore,
+    themeKey: String,
+    onThemeChange: (String) -> Unit,
+) {
     val context = LocalContext.current.applicationContext
-    val store = remember { ProfileStore(context) }
     var profiles by remember { mutableStateOf(store.loadAll()) }
     var selected by remember { mutableStateOf<ServerProfile?>(null) }
     var adding by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
     var showSplash by rememberSaveable { mutableStateOf(true) }
+    var latestRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
 
     LaunchedEffect(Unit) {
         delay(1200)
         showSplash = false
+    }
+
+    LaunchedEffect(showSplash) {
+        if (!showSplash) {
+            val current = UpdateManager.currentVersion(context)
+            latestRelease = withContext(Dispatchers.IO) {
+                runCatching { UpdateManager.checkLatest() }
+                    .getOrNull()
+                    ?.takeIf { UpdateManager.isNewer(it.tag, current) }
+            }
+        }
     }
 
     if (showSplash) {
@@ -121,11 +155,24 @@ private fun ControlithosApp() {
         return
     }
 
-    BackHandler(enabled = selected != null || adding) {
-        if (adding) adding = false else selected = null
+    BackHandler(enabled = selected != null || adding || settingsOpen) {
+        when {
+            adding -> adding = false
+            settingsOpen -> settingsOpen = false
+            selected != null -> selected = null
+        }
     }
 
     when {
+        settingsOpen -> {
+            SettingsScreen(
+                store = store,
+                themeKey = themeKey,
+                onThemeChange = onThemeChange,
+                onBack = { settingsOpen = false },
+                initialUpdate = latestRelease,
+            )
+        }
         selected != null -> {
             val p = selected!!
             DashboardScreen(
@@ -159,6 +206,8 @@ private fun ControlithosApp() {
                     profiles = updated
                     AlertService.reload(context)
                 },
+                onSettings = { settingsOpen = true },
+                updateTag = latestRelease?.tag,
             )
         }
     }

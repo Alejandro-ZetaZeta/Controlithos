@@ -152,7 +152,6 @@ fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MythInk)
             .systemBarsPadding(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -492,7 +491,7 @@ private fun RangeChip(label: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         Text(
             label,
-            style = MythDataSmall.copy(color = if (selected) MythInk else MythMuted),
+            style = MythDataSmall.copy(color = if (selected) MythOnAccent else MythMuted),
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
         )
     }

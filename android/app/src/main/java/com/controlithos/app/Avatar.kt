@@ -40,8 +40,9 @@ fun GifAvatar(
     name: String,
     size: Dp,
     modifier: Modifier = Modifier,
-    ringColor: Color = MythAmber,
+    ringColor: Color? = null,
 ) {
+    val ring = ringColor ?: MythAmber
     var drawable by remember(path) { mutableStateOf<Drawable?>(null) }
     LaunchedEffect(path) {
         drawable = if (path.isNullOrBlank()) {
@@ -64,7 +65,7 @@ fun GifAvatar(
             .size(size)
             .clip(CircleShape)
             .background(MythPanelHi)
-            .border(1.5.dp, ringColor, CircleShape),
+            .border(1.5.dp, ring, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         val d = drawable

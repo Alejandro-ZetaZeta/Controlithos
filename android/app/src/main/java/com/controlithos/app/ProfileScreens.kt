@@ -61,14 +61,17 @@ import java.util.UUID
 @Composable
 fun MythPanel(
     modifier: Modifier = Modifier,
-    accent: Color = MythLine,
+    accent: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val palette = LocalPalette.current
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = MythPanel,
-        border = BorderStroke(1.dp, accent),
+        shape = RoundedCornerShape(palette.corner),
+        color = palette.panel,
+        contentColor = palette.text,
+        shadowElevation = palette.shadow,
+        border = BorderStroke(palette.borderWidth, accent ?: palette.line),
     ) {
         Column(modifier = Modifier.padding(16.dp), content = content)
     }
@@ -91,6 +94,8 @@ fun ProfileListScreen(
     onOpen: (ServerProfile) -> Unit,
     onAdd: () -> Unit,
     onDelete: (ServerProfile) -> Unit,
+    onSettings: () -> Unit,
+    updateTag: String? = null,
 ) {
     val statuses = remember { mutableStateMapOf<String, CardStatus>() }
     var pendingDelete by remember { mutableStateOf<ServerProfile?>(null) }
@@ -119,7 +124,6 @@ fun ProfileListScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MythInk)
             .systemBarsPadding(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -131,20 +135,43 @@ fun ProfileListScreen(
                     Spacer(Modifier.height(2.dp))
                     Text("Tus servidores, en calma y a la vista.", style = MythSmall)
                 }
+                TextButton(onClick = onSettings) {
+                    Text("Ajustes", style = MythSmall.copy(color = MythCyan))
+                }
                 TextButton(onClick = { reloadKey++ }) {
-                    Text("Actualizar", style = MythSmall.copy(color = MythCyan))
+                    Text("Actualizar", style = MythSmall.copy(color = MythMuted))
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
+        }
+        if (updateTag != null) {
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSettings() },
+                    shape = RoundedCornerShape(LocalPalette.current.corner),
+                    color = MythCyan.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, MythCyan.copy(alpha = 0.6f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Actualización $updateTag disponible", style = MythBody.copy(color = MythCyan), modifier = Modifier.weight(1f))
+                        Text("Abrir Ajustes ›", style = MythSmall.copy(color = MythCyan))
+                    }
+                }
+            }
         }
         item {
             Button(
                 onClick = onAdd,
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = MythCyan, contentColor = MythInk),
-                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MythCyan, contentColor = MythOnAccent),
+                shape = RoundedCornerShape(LocalPalette.current.corner),
             ) {
-                Text("Añadir servidor", style = MythBody.copy(color = MythInk))
+                Text("Añadir servidor", style = MythBody.copy(color = MythOnAccent))
             }
             Spacer(Modifier.height(6.dp))
         }
@@ -287,7 +314,6 @@ fun AddProfileScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MythInk)
             .systemBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
@@ -423,9 +449,9 @@ fun AddProfileScreen(
                     )
                 },
                 modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(containerColor = MythCyan, contentColor = MythInk),
-                shape = RoundedCornerShape(12.dp),
-            ) { Text("Guardar", style = MythBody.copy(color = MythInk)) }
+                colors = ButtonDefaults.buttonColors(containerColor = MythCyan, contentColor = MythOnAccent),
+                shape = RoundedCornerShape(LocalPalette.current.corner),
+            ) { Text("Guardar", style = MythBody.copy(color = MythOnAccent)) }
         }
         Spacer(Modifier.height(10.dp))
         TextButton(onClick = onCancel) { Text("Cancelar", style = MythSmall) }

@@ -1,0 +1,29 @@
+[Unit]
+Description=MythosMaxims API movil y motor de alertas
+After=network.target local-fs.target mythos-monitor.service
+Wants=mythos-monitor.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/mythos-api -config /etc/mythos-api/config.json
+Restart=always
+RestartSec=5
+Nice=5
+CPUQuota=50%
+MemoryMax=128M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/mythos-api
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

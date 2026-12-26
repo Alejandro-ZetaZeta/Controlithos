@@ -1,0 +1,591 @@
+﻿package com.controlithos.app
+
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
+
+@Composable
+fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
+    val client = remember(profile.baseUrl, profile.token) { ApiClient(profile.baseUrl, profile.token) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var live by remember { mutableStateOf<LiveMetrics?>(null) }
+    var connection by remember { mutableStateOf("Conectando…") }
+    var connected by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<StatusData?>(null) }
+    var peaks by remember { mutableStateOf<PeaksData?>(null) }
+    var alerts by remember { mutableStateOf<AlertsData?>(null) }
+    var appError by remember { mutableStateOf<String?>(null) }
+    var historyRange by remember { mutableStateOf("24h") }
+    var history by remember { mutableStateOf<HistoryData?>(null) }
+    var historyError by remember { mutableStateOf<String?>(null) }
+    var historyLoading by remember { mutableStateOf(false) }
+    var historyReload by remember { mutableStateOf(0) }
+
+    DisposableEffect(profile.id) {
+        val active = AtomicBoolean(true)
+        val thread = Thread {
+            client.streamLive(
+                isActive = { active.get() },
+                onSample = { obj ->
+                    val parsed = try {
+                        parseLive(obj)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (parsed != null) {
+                        mainHandler.post {
+                            live = parsed
+                            connected = true
+                            connection = "En vivo"
+                            appError = null
+                        }
+                    }
+                },
+                onConnected = {
+                    mainHandler.post {
+                        connected = true
+                        connection = "En vivo"
+                    }
+                },
+                onError = { msg ->
+                    mainHandler.post {
+                        connected = false
+                        connection = msg
+                    }
+                },
+            )
+        }.apply {
+            isDaemon = true
+            start()
+        }
+        onDispose {
+            active.set(false)
+            thread.interrupt()
+        }
+    }
+
+    LaunchedEffect(profile.id) {
+        while (isActive) {
+            try {
+                val st = withContext(Dispatchers.IO) { parseStatus(client.getObject("/api/v1/status")) }
+                status = st
+                if (live == null) {
+                    st.latest?.let { live = it }
+                    if (st.latest != null) {
+                        connected = true
+                        connection = "Última muestra"
+                    }
+                }
+                appError = null
+            } catch (e: Exception) {
+                if (status == null && live == null) {
+                    appError = e.message ?: "No se pudo consultar el servidor"
+                }
+            }
+            try {
+                peaks = withContext(Dispatchers.IO) { parsePeaks(client.getObject("/api/v1/peaks")) }
+            } catch (_: Exception) {
+            }
+            try {
+                alerts = withContext(Dispatchers.IO) { parseAlerts(client.getObject("/api/v1/alerts?limit=20")) }
+            } catch (_: Exception) {
+            }
+            delay(30_000)
+        }
+    }
+
+    LaunchedEffect(profile.id, historyRange, historyReload) {
+        historyLoading = true
+        historyError = null
+        try {
+            val h = withContext(Dispatchers.IO) {
+                parseHistory(client.getObject("/api/v1/history?range=$historyRange", readTimeoutMs = 30000))
+            }
+            history = h
+        } catch (e: Exception) {
+            historyError = e.message ?: "no se pudo consultar el historial"
+        } finally {
+            historyLoading = false
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MythInk)
+            .systemBarsPadding(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                Text("‹ Volver", style = MythSmall.copy(color = MythCyan))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GifAvatar(profile.gifPath, profile.name, 50.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(profile.name, style = MythSection, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        status?.info?.model?.ifBlank { profile.baseUrl.removePrefix("https://") }
+                            ?: profile.baseUrl.removePrefix("https://"),
+                        style = MythSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(
+                                    if (connected) MythCyan else MythCoral,
+                                    RoundedCornerShape(4.dp),
+                                ),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (connected) "En vivo" else "Sin conexión", style = MythSmall.copy(color = if (connected) MythCyan else MythCoral))
+                    }
+                    if (live?.mode == "peak") {
+                        Text("Ventana pico", style = MythSmall.copy(color = MythAmber))
+                    }
+                    if (status?.info?.os?.isNotBlank() == true) {
+                        Text(status?.info?.os ?: "", style = MythSmall.copy(fontSize = 10.sp), maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        if (appError != null) {
+            item {
+                MythPanel(modifier = Modifier.fillMaxWidth(), accent = MythCoral) {
+                    Text("No se pudo consultar el servidor", style = MythBody.copy(color = MythCoral))
+                    Spacer(Modifier.height(4.dp))
+                    Text(appError ?: "", style = MythSmall)
+                }
+            }
+        }
+
+        item { LiveHero(live, connected, connection) }
+        item { ResourceGrid(live, status) }
+        if (!live?.tempsC.isNullOrEmpty() || !live?.fansRpm.isNullOrEmpty()) {
+            item { SensorsPanel(live) }
+        }
+        item { PeaksPanel(peaks) }
+        item { AlertsPanel(alerts, status) }
+        item {
+            HistoryPanel(
+                range = historyRange,
+                onRange = { r ->
+                    if (r != historyRange) {
+                        historyRange = r
+                        history = null
+                        historyError = null
+                    }
+                },
+                history = history,
+                loading = historyLoading,
+                error = historyError,
+                onRetry = { historyReload++ },
+            )
+        }
+        item {
+            Text(
+                "En vivo cada 2 s solo con la app abierta · historial 35 días · alertas evaluadas en el servidor",
+                style = MythSmall.copy(fontSize = 11.sp),
+                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveHero(live: LiveMetrics?, connected: Boolean, connection: String) {
+    val temp = live?.maxTempC
+    val tempColor = when {
+        temp == null -> MythMuted
+        temp >= 85.0 -> MythCoral
+        temp >= 75.0 -> MythAmber
+        else -> MythSeafoam
+    }
+    MythPanel(
+        modifier = Modifier.fillMaxWidth(),
+        accent = if (live?.mode == "peak") MythAmber.copy(alpha = 0.7f) else MythLine,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RingGauge(
+                progress = ((live?.cpuPct ?: 0.0) / 100.0).toFloat(),
+                color = if (connected) MythCyan else MythMuted,
+                size = 126.dp,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(fmt(live?.cpuPct), style = MythData.copy(fontSize = 27.sp))
+                    Text("CPU", style = MythSmall)
+                }
+            }
+            Spacer(Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Temperatura máx.", style = MythSmall)
+                Text(
+                    temp?.let { fmt(it, 1, " °C") } ?: "n/d",
+                    style = MythData.copy(fontSize = 30.sp, color = tempColor),
+                )
+                Spacer(Modifier.height(6.dp))
+                Text("Ventilador ${fmt(live?.maxFanRpm, 0, " rpm")}", style = MythDataSmall)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "RAPL ${fmt(live?.raplW, 2, " W")} · iowait ${fmt(live?.iowaitPct, 2)}%",
+                    style = MythDataSmall.copy(color = MythMuted, fontSize = 12.sp),
+                )
+                if (!connected) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(connection, style = MythSmall.copy(color = MythCoral), maxLines = 2)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricTile(
+    title: String,
+    value: String,
+    sub: String,
+    modifier: Modifier = Modifier,
+    accent: Color = MythLine,
+) {
+    MythPanel(modifier = modifier, accent = accent) {
+        Text(title, style = MythSmall)
+        Spacer(Modifier.height(5.dp))
+        Text(value, style = MythData.copy(fontSize = 20.sp), maxLines = 1)
+        Spacer(Modifier.height(3.dp))
+        Text(sub, style = MythSmall.copy(fontSize = 11.sp), maxLines = 2)
+    }
+}
+
+@Composable
+private fun ResourceGrid(live: LiveMetrics?, status: StatusData?) {
+    val latest = status?.latest
+    val betoMem = live?.betoMemMb ?: latest?.betoMemMb
+    val betoCpu = live?.betoCpuPct ?: latest?.betoCpuPct
+    val predict = latest?.apiPredict ?: live?.apiPredict ?: 0
+    val health = latest?.apiHealth ?: live?.apiHealth ?: 0
+    val scans = latest?.apiScans ?: live?.apiScans ?: 0
+    val cells = listOf(
+        Triple(
+            "RAM",
+            "${fmt(live?.memUsedMb?.div(1024), 2)} GB",
+            "${fmt(live?.memUsedPct, 1, "%")} de ${fmt(live?.memTotalMb?.div(1024), 2)} GB · swap ${fmt(live?.swapUsedMb, 0, " MB")}",
+        ),
+        Triple(
+            "Disco raíz",
+            "${fmt(live?.diskFreeGb, 2)} GB libres",
+            "${fmt(live?.diskUsedPct, 1, "%")} usado · ${fmt(live?.diskUsedGb, 2)} GB",
+        ),
+        Triple(
+            "Escritura disco",
+            "${fmt(live?.diskWriteMbps, 2)} MB/s",
+            "utilización ${fmt(live?.diskUtilPct, 2, "%")}",
+        ),
+        Triple(
+            "Lectura disco",
+            "${fmt(live?.diskReadMbps, 2)} MB/s",
+            "carga ${fmt(live?.load1, 2)}",
+        ),
+        Triple(
+            "Contenedor Beto",
+            betoMem?.let { "${fmt(it / 1024.0, 2)} GB" } ?: "n/d",
+            "cgroup · CPU ${fmt(betoCpu, 1, "%")}",
+        ),
+        Triple(
+            "API Beto",
+            "$predict predict",
+            "último intervalo · health $health · scans $scans",
+        ),
+        Triple(
+            "Batería / AC",
+            "${live?.battCapacity?.let { "$it%" } ?: "n/d"}",
+            "${if (live?.acOnline == true) "AC conectado" else "Batería"} · ${live?.battStatus ?: "n/d"}",
+        ),
+        Triple(
+            "RAPL CPU",
+            "${fmt(live?.raplW, 2)} W",
+            "potencia del paquete en vivo",
+        ),
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        for (i in cells.indices step 2) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MetricTile(cells[i].first, cells[i].second, cells[i].third, Modifier.weight(1f))
+                if (i + 1 < cells.size) {
+                    MetricTile(cells[i + 1].first, cells[i + 1].second, cells[i + 1].third, Modifier.weight(1f))
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SensorsPanel(live: LiveMetrics?) {
+    if (live == null) return
+    val temps = live.tempsC.entries.sortedByDescending { it.value }
+    MythPanel(modifier = Modifier.fillMaxWidth()) {
+        Text("Sensores", style = MythSection)
+        Spacer(Modifier.height(8.dp))
+        temps.forEach { (key, value) ->
+            val chip = key.substringBefore(':')
+            val label = key.substringAfter(':', key)
+            val color = when {
+                value >= 85.0 -> MythCoral
+                value >= 75.0 -> MythAmber
+                else -> MythCyan
+            }
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(label, style = MythBody)
+                    Text(chip, style = MythSmall.copy(fontSize = 10.sp))
+                }
+                Text(fmt(value, 1, " °C"), style = MythDataSmall.copy(color = color))
+            }
+            Spacer(Modifier.height(4.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth((value / 100.0).toFloat().coerceIn(0.02f, 1f))
+                    .height(3.dp)
+                    .background(color.copy(alpha = 0.75f), RoundedCornerShape(2.dp)),
+            )
+            Spacer(Modifier.height(9.dp))
+        }
+        live.fansRpm.forEach { (key, value) ->
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(key.substringAfter(':', key), style = MythBody, modifier = Modifier.weight(1f))
+                Text(fmt(value, 0, " rpm"), style = MythDataSmall.copy(color = MythMuted))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeaksPanel(peaks: PeaksData?) {
+    MythPanel(modifier = Modifier.fillMaxWidth(), accent = MythAmber.copy(alpha = 0.45f)) {
+        Text("Pico de las 03:00", style = MythSection)
+        Spacer(Modifier.height(4.dp))
+        if (peaks == null || peaks.samples == 0) {
+            Text("Sin muestras en la ventana 02:50–03:50.", style = MythSmall)
+            return@MythPanel
+        }
+        Text("${peaks.date} · ${peaks.samples} muestras", style = MythSmall)
+        Spacer(Modifier.height(8.dp))
+        KeyValueRow("CPU máximo", "${fmt(peaks.cpuMaxPct, 2, "%")}  (prom ${fmt(peaks.cpuAvgPct, 2, "%")})", MythCyan)
+        KeyValueRow("Temperatura máx.", peaks.tempMaxC?.let { fmt(it, 1, " °C") } ?: "n/d", MythAmber)
+        KeyValueRow("RAM máximo", "${fmt(peaks.memMaxMb / 1024.0, 2)} GB", MythSeafoam)
+        KeyValueRow("Escritura máx.", "${fmt(peaks.diskWriteMaxMbps, 2)} MB/s", MythViolet)
+        KeyValueRow("Uso de disco máx.", fmt(peaks.diskUtilMaxPct, 2, "%"), MythSeafoam)
+        KeyValueRow("RAPL máximo", fmt(peaks.raplMaxW, 2, " W"), MythSeafoam)
+        KeyValueRow("API Beto", "predict ${peaks.apiPredict} · health ${peaks.apiHealth} · scans ${peaks.apiScans}", MythMuted)
+    }
+}
+
+@Composable
+private fun KeyValueRow(label: String, value: String, valueColor: Color = MythSeafoam) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Text(label, style = MythSmall, modifier = Modifier.weight(1f))
+        Text(value, style = MythDataSmall.copy(color = valueColor), maxLines = 1)
+    }
+}
+
+@Composable
+private fun AlertsPanel(alerts: AlertsData?, status: StatusData?) {
+    val active = alerts?.active ?: status?.activeAlerts ?: emptyList()
+    val events = alerts?.events ?: status?.events ?: emptyList()
+    MythPanel(
+        modifier = Modifier.fillMaxWidth(),
+        accent = if (active.isNotEmpty()) MythCoral.copy(alpha = 0.7f) else MythLine,
+    ) {
+        Text("Alertas", style = MythSection)
+        Spacer(Modifier.height(3.dp))
+        Text(
+            "Nativas en segundo plano · el servidor evalúa y envía los eventos",
+            style = MythSmall,
+        )
+        Spacer(Modifier.height(8.dp))
+        if (active.isEmpty()) {
+            Text("Sin alertas activas.", style = MythSmall.copy(color = MythCyan))
+        } else {
+            active.forEach { a ->
+                val col = if (a.severity == "critical") MythCoral else MythAmber
+                Text("${a.title} · ${fmt(a.value, 1)}", style = MythBody.copy(color = col))
+                Text(a.message, style = MythSmall)
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+        if (events.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text("Últimos eventos", style = MythSmall)
+            Spacer(Modifier.height(4.dp))
+            events.take(4).forEach { ev ->
+                val col = when (ev.severity) {
+                    "critical" -> MythCoral
+                    "warning" -> MythAmber
+                    else -> MythMuted
+                }
+                Text(ev.title, style = MythDataSmall.copy(color = col))
+                Text(ev.message, style = MythSmall.copy(fontSize = 11.sp), maxLines = 2)
+                Spacer(Modifier.height(4.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RangeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) MythCyan else MythPanelHi,
+        modifier = Modifier.clickable { onClick() },
+    ) {
+        Text(
+            label,
+            style = MythDataSmall.copy(color = if (selected) MythInk else MythMuted),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+        )
+    }
+}
+
+@Composable
+private fun ChartRow(label: String, detail: String, values: List<Float>, color: Color) {
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MythSmall, modifier = Modifier.weight(1f))
+            Text(detail, style = MythDataSmall.copy(color = color, fontSize = 11.sp))
+        }
+        Spacer(Modifier.height(4.dp))
+        Sparkline(
+            values = values,
+            color = color,
+            modifier = Modifier.fillMaxWidth().height(46.dp),
+        )
+    }
+}
+
+@Composable
+private fun HistoryPanel(
+    range: String,
+    onRange: (String) -> Unit,
+    history: HistoryData?,
+    loading: Boolean,
+    error: String?,
+    onRetry: () -> Unit,
+) {
+    MythPanel(modifier = Modifier.fillMaxWidth()) {
+        Text("Historial", style = MythSection)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("1h", "6h", "24h", "7d", "30d").forEach { r ->
+                RangeChip(r, selected = r == range, onClick = { onRange(r) })
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        val pts = history?.points.orEmpty()
+        if (error != null) {
+            Text("No se pudo cargar el historial: $error", style = MythSmall.copy(color = MythCoral))
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onRetry,
+                border = BorderStroke(1.dp, MythLine),
+            ) { Text("Reintentar", style = MythSmall.copy(color = MythCyan)) }
+            return@MythPanel
+        }
+        if (pts.size < 2) {
+            if (loading) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        color = MythCyan,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Consultando historial…", style = MythSmall)
+                }
+            } else {
+                Text("Sin datos suficientes para este rango.", style = MythSmall)
+            }
+            return@MythPanel
+        }
+        if (loading) {
+            Text("Actualizando…", style = MythSmall.copy(color = MythMuted))
+            Spacer(Modifier.height(6.dp))
+        }
+        ChartRow(
+            label = "CPU media",
+            detail = "${fmt(pts.last().cpuPct, 1, "%")} ahora · máx ${fmt(pts.maxOf { it.cpuMaxPct }, 1, "%")}",
+            values = pts.map { it.cpuPct.toFloat() },
+            color = MythCyan,
+        )
+        val temps = pts.mapNotNull { it.tempMaxC?.toFloat() }
+        if (temps.size >= 2) {
+            ChartRow(
+                label = "Temperatura máx.",
+                detail = "máx ${fmt(pts.mapNotNull { it.tempMaxC }.maxOrNull(), 1, " °C")}",
+                values = temps,
+                color = MythAmber,
+            )
+        }
+        ChartRow(
+            label = "Escritura de disco",
+            detail = "máx ${fmt(pts.maxOf { it.diskWriteMaxMbps }, 2, " MB/s")}",
+            values = pts.map { it.diskWriteMbps.toFloat() },
+            color = MythViolet,
+        )
+        Text(
+            "Bloques de ${history?.bucketSeconds ?: 0} s · ${pts.size} puntos · ventana ${history?.range ?: range}",
+            style = MythSmall.copy(fontSize = 11.sp),
+        )
+    }
+}

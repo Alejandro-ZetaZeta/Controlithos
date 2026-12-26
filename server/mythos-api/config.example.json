@@ -1,0 +1,19 @@
+{
+  "listen": "127.0.0.1:8787",
+  "token": "REEMPLAZAR_CON_TOKEN_LARGO",
+  "log_dir": "/var/log/mythos-monitor",
+  "state_dir": "/var/lib/mythos-api",
+  "server_name": "MythosMaxims",
+  "server_id": "mythosmaxims",
+  "alerts": {
+    "enabled": true,
+    "temp_high_c": 85,
+    "cpu_high_pct": 90,
+    "mem_high_pct": 88,
+    "disk_used_pct": 90,
+    "disk_free_min_gb": 5,
+    "cooldown_minutes": 30,
+    "notify_resolve": true,
+    "peak_summary": true
+  }
+}

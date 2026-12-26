@@ -1,0 +1,11 @@
+[Unit]
+Description=Apagar backlight de pantalla (servidor headless)
+After=systemd-backlight@backlight:intel_backlight.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo 0 > /sys/class/backlight/intel_backlight/brightness'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

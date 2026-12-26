@@ -1,5 +1,5 @@
 [Unit]
-Description=MythosMaxims lightweight resource and Beto API monitor
+Description=Controlithos lightweight resource and service API monitor
 After=local-fs.target docker.service
 Wants=docker.service
 

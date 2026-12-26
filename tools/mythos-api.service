@@ -1,5 +1,5 @@
 [Unit]
-Description=MythosMaxims API movil y motor de alertas
+Description=Controlithos API movil y motor de alertas
 After=network.target local-fs.target mythos-monitor.service
 Wants=mythos-monitor.service
 

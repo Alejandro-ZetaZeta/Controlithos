@@ -4,12 +4,9 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,16 +19,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,7 +48,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -57,25 +61,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
-
-@Composable
-fun MythPanel(
-    modifier: Modifier = Modifier,
-    accent: Color? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val palette = LocalPalette.current
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(palette.corner),
-        color = palette.panel,
-        contentColor = palette.text,
-        shadowElevation = palette.shadow,
-        border = BorderStroke(palette.borderWidth, accent ?: palette.line),
-    ) {
-        Column(modifier = Modifier.padding(16.dp), content = content)
-    }
-}
 
 fun fmt(v: Double?, decimals: Int = 1, suffix: String = ""): String {
     if (v == null) return "n/d"
@@ -125,7 +110,7 @@ fun ProfileListScreen(
         modifier = Modifier
             .fillMaxSize()
             .systemBarsPadding(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+        contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
@@ -135,45 +120,45 @@ fun ProfileListScreen(
                     Spacer(Modifier.height(2.dp))
                     Text("Tus servidores, en calma y a la vista.", style = MythSmall)
                 }
-                TextButton(onClick = onSettings) {
-                    Text("Ajustes", style = MythSmall.copy(color = MythCyan))
+                IconButton(onClick = { reloadKey++ }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Actualizar servidores", tint = MythMuted)
                 }
-                TextButton(onClick = { reloadKey++ }) {
-                    Text("Actualizar", style = MythSmall.copy(color = MythMuted))
+                IconButton(onClick = onSettings) {
+                    Icon(Icons.Default.Settings, contentDescription = "Ajustes", tint = MythCyan)
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(6.dp))
         }
         if (updateTag != null) {
             item {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSettings() },
-                    shape = RoundedCornerShape(LocalPalette.current.corner),
-                    color = MythCyan.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, MythCyan.copy(alpha = 0.6f)),
+                MythPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    accent = MythCyan.copy(alpha = 0.65f),
+                    contentPadding = 12.dp,
+                    onClick = onSettings,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Actualización $updateTag disponible", style = MythBody.copy(color = MythCyan), modifier = Modifier.weight(1f))
-                        Text("Abrir Ajustes ›", style = MythSmall.copy(color = MythCyan))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Info, contentDescription = null, tint = MythCyan, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Actualización $updateTag disponible",
+                            style = MythBody.copy(color = MythCyan, fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("Abrir Ajustes", style = MythSmall.copy(color = MythCyan))
                     }
                 }
             }
         }
         item {
-            Button(
+            MythPrimaryButton(
                 onClick = onAdd,
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = MythCyan, contentColor = MythOnAccent),
-                shape = RoundedCornerShape(LocalPalette.current.corner),
             ) {
-                Text("Añadir servidor", style = MythBody.copy(color = MythOnAccent))
+                Icon(Icons.Default.Add, contentDescription = null, tint = MythOnAccent, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Añadir servidor", style = MythBody.copy(color = MythOnAccent, fontWeight = FontWeight.SemiBold))
             }
-            Spacer(Modifier.height(6.dp))
         }
         if (profiles.isEmpty()) {
             item {
@@ -191,19 +176,14 @@ fun ProfileListScreen(
         }
         items(profiles, key = { it.id }) { p ->
             val st = statuses[p.id]
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpen(p) },
-                shape = RoundedCornerShape(18.dp),
-                color = MythPanel,
-                border = BorderStroke(1.dp, if (st?.error != null) MythCoral.copy(alpha = 0.65f) else MythLine),
+            MythPanel(
+                modifier = Modifier.fillMaxWidth(),
+                accent = if (st?.error != null) MythCoral.copy(alpha = 0.65f) else null,
+                contentPadding = 14.dp,
+                onClick = { onOpen(p) },
             ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    GifAvatar(p.gifPath, p.name, 76.dp, ringColor = if (st?.error != null) MythCoral else MythAmber)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GifAvatar(p.gifPath, p.name, 72.dp, ringColor = if (st?.error != null) MythCoral else null)
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(p.name, style = MythSection, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -228,26 +208,23 @@ fun ProfileListScreen(
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "CPU ${fmt(live?.cpuPct)}%  ·  ${fmt(live?.maxTempC, 1, " °C")}  ·  RAM ${fmt(live?.memUsedPct)}%",
-                                    style = MythDataSmall.copy(color = MythCyan),
+                                    "CPU ${fmt(live?.cpuPct)}% · ${fmt(live?.maxTempC, 1, " °C")} · RAM ${fmt(live?.memUsedPct)}%",
+                                    style = MythDataSmall.copy(color = MythCyan, fontSize = 12.sp),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
-                        Spacer(Modifier.height(2.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                p.baseUrl.removePrefix("https://"),
-                                style = MythSmall.copy(fontSize = 11.sp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { pendingDelete = p }) {
-                                Text("Quitar", style = MythSmall.copy(color = MythMuted))
-                            }
-                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            p.baseUrl.removePrefix("https://"),
+                            style = MythSmall.copy(fontSize = 11.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(onClick = { pendingDelete = p }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Quitar servidor", tint = MythMuted)
                     }
                 }
             }
@@ -263,12 +240,16 @@ fun ProfileListScreen(
                 TextButton(onClick = {
                     pendingDelete = null
                     onDelete(p)
-                }) { Text("Quitar", color = MythCoral) }
+                }) {
+                    Icon(Icons.Default.Delete, contentDescription = null, tint = MythCoral, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Quitar", color = MythCoral)
+                }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDelete = null }) { Text("Cancelar") }
             },
-            containerColor = MythPanel,
+            containerColor = LocalPalette.current.panel,
             titleContentColor = MythSeafoam,
             textContentColor = MythMuted,
         )
@@ -318,37 +299,51 @@ fun AddProfileScreen(
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
     ) {
-        Text("Nuevo servidor", style = MythTitle)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onCancel) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = MythCyan)
+            }
+            Spacer(Modifier.width(4.dp))
+            Text("Nuevo servidor", style = MythTitle)
+        }
         Spacer(Modifier.height(4.dp))
         Text("Conéctate por Tailscale. El token se guarda cifrado en el teléfono.", style = MythSmall)
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(18.dp))
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            GifAvatar(gifPath, name.ifBlank { "M" }, 84.dp)
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                OutlinedButton(
-                    onClick = { gifLauncher.launch("image/*") },
-                    enabled = !gifBusy,
-                    border = BorderStroke(1.dp, MythLine),
-                ) {
-                    Text(if (gifBusy) "Cargando…" else "Elegir GIF del perfil", style = MythSmall.copy(color = MythCyan))
-                }
-                if (gifPath != null) {
-                    TextButton(onClick = {
-                        store.deleteAvatar(gifPath)
-                        gifPath = null
-                    }) { Text("Quitar GIF", style = MythSmall) }
+        MythPanel(modifier = Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GifAvatar(gifPath, name.ifBlank { "M" }, 84.dp)
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { gifLauncher.launch("image/*") },
+                        enabled = !gifBusy,
+                        border = BorderStroke(1.dp, MythLine),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, tint = MythCyan, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (gifBusy) "Cargando…" else "Elegir GIF del perfil", style = MythSmall.copy(color = MythCyan))
+                    }
+                    if (gifPath != null) {
+                        TextButton(onClick = {
+                            store.deleteAvatar(gifPath)
+                            gifPath = null
+                        }) {
+                            Icon(Icons.Default.Close, contentDescription = null, tint = MythMuted, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Quitar GIF", style = MythSmall)
+                        }
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
         OutlinedTextField(
             value = name,
             onValueChange = { name = it },
             label = { Text("Nombre del servidor") },
-            placeholder = { Text("MythosMaxims") },
+            placeholder = { Text("Mi servidor") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -357,7 +352,7 @@ fun AddProfileScreen(
             value = baseUrl,
             onValueChange = { baseUrl = it; testMessage = null },
             label = { Text("URL de la API") },
-            placeholder = { Text("https://mythosmaxims.tail2c3e30.ts.net:8443") },
+            placeholder = { Text("https://servidor.tailnet.ts.net:8443") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             modifier = Modifier.fillMaxWidth(),
@@ -413,7 +408,7 @@ fun AddProfileScreen(
                             onSuccess = { info ->
                                 if (name.isBlank()) name = info.name.ifBlank { "Servidor" }
                                 testOk = true
-                                testMessage = "Conexión correcta: ${info.name} · ${info.model} · API v${1}"
+                                testMessage = "Conexión correcta: ${info.name} · ${info.model}"
                             },
                             onFailure = { e ->
                                 testOk = false
@@ -425,18 +420,22 @@ fun AddProfileScreen(
                 enabled = !testing,
                 modifier = Modifier.weight(1f),
                 border = BorderStroke(1.dp, MythLine),
-            ) { Text(if (testing) "Probando…" else "Probar conexión", style = MythSmall.copy(color = MythSeafoam)) }
-            Button(
+            ) {
+                Icon(Icons.Default.Search, contentDescription = null, tint = MythSeafoam, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (testing) "Probando…" else "Probar", style = MythSmall.copy(color = MythSeafoam))
+            }
+            MythPrimaryButton(
                 onClick = {
                     val url = baseUrl.trim().trimEnd('/')
                     val tok = token.trim()
                     if (!url.startsWith("https://")) {
                         formError = "La URL debe empezar con https://"
-                        return@Button
+                        return@MythPrimaryButton
                     }
                     if (tok.isBlank()) {
                         formError = "Falta el token"
-                        return@Button
+                        return@MythPrimaryButton
                     }
                     onSave(
                         ServerProfile(
@@ -449,11 +448,11 @@ fun AddProfileScreen(
                     )
                 },
                 modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(containerColor = MythCyan, contentColor = MythOnAccent),
-                shape = RoundedCornerShape(LocalPalette.current.corner),
-            ) { Text("Guardar", style = MythBody.copy(color = MythOnAccent)) }
+            ) {
+                Icon(Icons.Default.Check, contentDescription = null, tint = MythOnAccent, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Guardar", style = MythBody.copy(color = MythOnAccent, fontWeight = FontWeight.SemiBold))
+            }
         }
-        Spacer(Modifier.height(10.dp))
-        TextButton(onClick = onCancel) { Text("Cancelar", style = MythSmall) }
     }
 }

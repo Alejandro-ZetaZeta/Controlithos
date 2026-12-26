@@ -20,7 +20,6 @@ import (
 )
 
 const apiVersion = 1
-const retentionDays = 35
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -57,7 +56,8 @@ func serverInfo(cfg Config) map[string]any {
 		"vendor": readTrim("/sys/class/dmi/id/sys_vendor"),
 		"os":     osName, "kernel": readTrim("/proc/sys/kernel/osrelease"),
 		"arch": runtime.GOARCH, "cpus": runtime.NumCPU(), "mem_total_mb": memTotal,
-		"api_version": apiVersion, "retention_days": retentionDays,
+		"api_version": apiVersion, "retention_days": cfg.RetentionDays,
+		"peak_enabled": cfg.PeakEnabled, "peak_start": cfg.PeakStart, "peak_end": cfg.PeakEnd,
 		"timezone": time.Now().Location().String(),
 		"capabilities": map[string]bool{
 			"live_sse": true, "history": true, "peaks": true,
@@ -353,7 +353,7 @@ func (s *APIServer) handlePeaks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "método no permitido"})
 		return
 	}
-	writeJSON(w, 200, buildPeaks(s.cfg.LogDir, r.URL.Query().Get("date"), time.Now()))
+	writeJSON(w, 200, buildPeaksWindow(s.cfg.LogDir, r.URL.Query().Get("date"), time.Now(), s.cfg.PeakStartMin(), s.cfg.PeakEndMin()))
 }
 
 func (s *APIServer) handleAlerts(w http.ResponseWriter, r *http.Request) {

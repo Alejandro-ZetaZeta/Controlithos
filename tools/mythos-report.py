@@ -72,7 +72,7 @@ def summary_line(label, rows):
         f"  | escritura prom {fmt(avg(wr),3)} / max {fmt(max(wr) if wr else None,3)} MB/s"
         f"  | util prom {fmt(avg(util),2)} / max {fmt(max(util) if util else None,2)} %",
         f"  RAPL CPU     prom {fmt(avg(rapl),2)} W  max {fmt(max(rapl) if rapl else None,2)} W",
-        f"  API Beto     predict {api['api_predict']} (ok {api['api_ok']}, 4xx {api['api_4xx']}, 5xx {api['api_5xx']})"
+        f"  API servicio predict {api['api_predict']} (ok {api['api_ok']}, 4xx {api['api_4xx']}, 5xx {api['api_5xx']})"
         f"  | health {api['health']} (~{health_min:.1f}/min)  | scans/otros {api['scans']}",
     ]
     return "\n".join(lines)
@@ -131,7 +131,7 @@ def main():
     rows.sort(key=lambda r: r.get("t", 0))
     idle = [r for r in rows if r.get("mode") != "peak"]
     peak = [r for r in rows if r.get("mode") == "peak"]
-    print(f"Monitoreo MythosMaxims | {LOG_DIR}")
+    print(f"Monitoreo Controlithos | {LOG_DIR}")
     print(f"Rango: {rows[0]['ts']} -> {rows[-1]['ts']} | {len(rows)} muestras ({len(idle)} reposo, {len(peak)} pico)")
     print("Ventana pico: 02:50-03:50 hora local (cron backup 03:00, staging 03:15, audit 03:30)\n")
     print(summary_line("REPOSO (resto del dia)", idle))

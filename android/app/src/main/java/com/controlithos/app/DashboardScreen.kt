@@ -1,4 +1,4 @@
-﻿package com.controlithos.app
+package com.controlithos.app
 
 import android.os.Handler
 import android.os.Looper
@@ -20,11 +20,16 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +65,7 @@ fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
     var historyError by remember { mutableStateOf<String?>(null) }
     var historyLoading by remember { mutableStateOf(false) }
     var historyReload by remember { mutableStateOf(0) }
+    var expandedMetric by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(profile.id) {
         val active = AtomicBoolean(true)
@@ -149,6 +155,7 @@ fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -157,8 +164,11 @@ fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 0.dp)) {
-                Text("‹ Volver", style = MythSmall.copy(color = MythCyan))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = MythCyan)
+                }
+                Spacer(Modifier.width(2.dp))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 GifAvatar(profile.gifPath, profile.name, 50.dp)
@@ -227,6 +237,7 @@ fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
                 loading = historyLoading,
                 error = historyError,
                 onRetry = { historyReload++ },
+                onExpand = { expandedMetric = it },
             )
         }
         item {
@@ -236,6 +247,25 @@ fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
                 modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
             )
         }
+    }
+    expandedMetric?.let { metric ->
+        ExpandedChartDialog(
+            metric = metric,
+            history = history,
+            range = historyRange,
+            onRange = { r ->
+                if (r != historyRange) {
+                    historyRange = r
+                    history = null
+                    historyError = null
+                }
+            },
+            loading = historyLoading,
+            error = historyError,
+            onRetry = { historyReload++ },
+            onDismiss = { expandedMetric = null },
+        )
+    }
     }
 }
 
@@ -306,8 +336,8 @@ private fun MetricTile(
 @Composable
 private fun ResourceGrid(live: LiveMetrics?, status: StatusData?) {
     val latest = status?.latest
-    val betoMem = live?.betoMemMb ?: latest?.betoMemMb
-    val betoCpu = live?.betoCpuPct ?: latest?.betoCpuPct
+    val serviceMem = live?.serviceMemMb ?: latest?.serviceMemMb
+    val serviceCpu = live?.serviceCpuPct ?: latest?.serviceCpuPct
     val predict = latest?.apiPredict ?: live?.apiPredict ?: 0
     val health = latest?.apiHealth ?: live?.apiHealth ?: 0
     val scans = latest?.apiScans ?: live?.apiScans ?: 0
@@ -333,12 +363,12 @@ private fun ResourceGrid(live: LiveMetrics?, status: StatusData?) {
             "carga ${fmt(live?.load1, 2)}",
         ),
         Triple(
-            "Contenedor Beto",
-            betoMem?.let { "${fmt(it / 1024.0, 2)} GB" } ?: "n/d",
-            "cgroup · CPU ${fmt(betoCpu, 1, "%")}",
+            "Contenedor",
+            serviceMem?.let { "${fmt(it / 1024.0, 2)} GB" } ?: "n/d",
+            "cgroup · CPU ${fmt(serviceCpu, 1, "%")}",
         ),
         Triple(
-            "API Beto",
+            "API del servicio",
             "$predict predict",
             "último intervalo · health $health · scans $scans",
         ),
@@ -427,7 +457,7 @@ private fun PeaksPanel(peaks: PeaksData?) {
         KeyValueRow("Escritura máx.", "${fmt(peaks.diskWriteMaxMbps, 2)} MB/s", MythViolet)
         KeyValueRow("Uso de disco máx.", fmt(peaks.diskUtilMaxPct, 2, "%"), MythSeafoam)
         KeyValueRow("RAPL máximo", fmt(peaks.raplMaxW, 2, " W"), MythSeafoam)
-        KeyValueRow("API Beto", "predict ${peaks.apiPredict} · health ${peaks.apiHealth} · scans ${peaks.apiScans}", MythMuted)
+        KeyValueRow("API del servicio", "predict ${peaks.apiPredict} · health ${peaks.apiHealth} · scans ${peaks.apiScans}", MythMuted)
     }
 }
 
@@ -498,17 +528,33 @@ private fun RangeChip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ChartRow(label: String, detail: String, values: List<Float>, color: Color) {
-    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+private fun ChartRow(
+    label: String,
+    detail: String,
+    values: List<Float>,
+    color: Color,
+    onExpand: (() -> Unit)? = null,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MythSmall, modifier = Modifier.weight(1f))
+            Text(label, style = MythBody.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), modifier = Modifier.weight(1f))
             Text(detail, style = MythDataSmall.copy(color = color, fontSize = 11.sp))
+            if (onExpand != null) {
+                IconButton(onClick = onExpand, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_expand),
+                        contentDescription = "Ampliar gráfica de $label",
+                        tint = MythMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(4.dp))
         Sparkline(
             values = values,
             color = color,
-            modifier = Modifier.fillMaxWidth().height(46.dp),
+            modifier = Modifier.fillMaxWidth().height(54.dp),
         )
     }
 }
@@ -521,6 +567,7 @@ private fun HistoryPanel(
     loading: Boolean,
     error: String?,
     onRetry: () -> Unit,
+    onExpand: (String) -> Unit,
 ) {
     MythPanel(modifier = Modifier.fillMaxWidth()) {
         Text("Historial", style = MythSection)
@@ -566,6 +613,7 @@ private fun HistoryPanel(
             detail = "${fmt(pts.last().cpuPct, 1, "%")} ahora · máx ${fmt(pts.maxOf { it.cpuMaxPct }, 1, "%")}",
             values = pts.map { it.cpuPct.toFloat() },
             color = MythCyan,
+            onExpand = { onExpand("cpu") },
         )
         val temps = pts.mapNotNull { it.tempMaxC?.toFloat() }
         if (temps.size >= 2) {
@@ -574,6 +622,7 @@ private fun HistoryPanel(
                 detail = "máx ${fmt(pts.mapNotNull { it.tempMaxC }.maxOrNull(), 1, " °C")}",
                 values = temps,
                 color = MythAmber,
+                onExpand = { onExpand("temp") },
             )
         }
         ChartRow(
@@ -581,6 +630,7 @@ private fun HistoryPanel(
             detail = "máx ${fmt(pts.maxOf { it.diskWriteMaxMbps }, 2, " MB/s")}",
             values = pts.map { it.diskWriteMbps.toFloat() },
             color = MythViolet,
+            onExpand = { onExpand("write") },
         )
         Text(
             "Bloques de ${history?.bucketSeconds ?: 0} s · ${pts.size} puntos · ventana ${history?.range ?: range}",

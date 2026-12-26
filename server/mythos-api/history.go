@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -480,14 +481,17 @@ type peakCacheEntry struct {
 var peakCacheMu sync.Mutex
 var peakCache = map[string]peakCacheEntry{}
 
-func computePeaks(logDir, day string, now time.Time) map[string]any {
+func computePeaks(logDir, day string, now time.Time, startMin, endMin int) map[string]any {
 	out := map[string]any{"date": day, "samples": 0}
 	startDay, err := time.ParseInLocation("2006-01-02", day, time.Local)
 	if err != nil {
 		return out
 	}
-	from := startDay.Add(2*time.Hour + 50*time.Minute)
-	to := startDay.Add(3*time.Hour + 50*time.Minute)
+	if endMin <= startMin {
+		endMin = startMin + 60
+	}
+	from := startDay.Add(time.Duration(startMin) * time.Minute)
+	to := startDay.Add(time.Duration(endMin) * time.Minute)
 	out["from"] = from.Format(time.RFC3339)
 	out["to"] = to.Format(time.RFC3339)
 	type samplePeak struct {
@@ -567,9 +571,16 @@ func computePeaks(logDir, day string, now time.Time) map[string]any {
 }
 
 func buildPeaks(logDir, day string, now time.Time) map[string]any {
+	return buildPeaksWindow(logDir, day, now, 2*60+50, 3*60+50)
+}
+
+func buildPeaksWindow(logDir, day string, now time.Time, startMin, endMin int) map[string]any {
 	if day == "" {
 		loc := now.In(time.Local)
-		if loc.Hour()*60+loc.Minute() < 3*60+50 {
+		if endMin <= startMin {
+			endMin = startMin + 60
+		}
+		if loc.Hour()*60+loc.Minute() < endMin {
 			loc = loc.AddDate(0, 0, -1)
 		}
 		day = loc.Format("2006-01-02")
@@ -577,8 +588,8 @@ func buildPeaks(logDir, day string, now time.Time) map[string]any {
 	loc := now.In(time.Local)
 	today := loc.Format("2006-01-02")
 	hm := loc.Hour()*60 + loc.Minute()
-	frozen := day < today || (day == today && hm >= 3*60+50)
-	key := logDir + "|" + day
+	frozen := day < today || (day == today && hm >= endMin)
+	key := fmt.Sprintf("%s|%s|%d|%d", logDir, day, startMin, endMin)
 	peakCacheMu.Lock()
 	if e, ok := peakCache[key]; ok {
 		if (frozen && e.frozen) || (!frozen && now.Sub(e.at) < 15*time.Second) {
@@ -587,7 +598,7 @@ func buildPeaks(logDir, day string, now time.Time) map[string]any {
 		}
 	}
 	peakCacheMu.Unlock()
-	data := computePeaks(logDir, day, now)
+	data := computePeaks(logDir, day, now, startMin, endMin)
 	peakCacheMu.Lock()
 	peakCache[key] = peakCacheEntry{data: data, frozen: frozen, at: now}
 	peakCacheMu.Unlock()

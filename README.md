@@ -1,77 +1,142 @@
 # Controlithos
 
-Monitor y alertas autoalojadas para servidores Linux (Dell Latitude 3440 / Debian 13) con app Android propia en Kotlin + Jetpack Compose.
+Monitor autoalojado de servidores Linux con app Android propia. El servidor recolecta métricas de CPU, memoria, disco, E/S, temperatura, ventilador, batería y consumo, las guarda con retención configurable y las expone por HTTPS privado usando Tailscale; la app las muestra en vivo, conserva historial, dibuja gráficas expandidas, envía alertas nativas y se actualiza desde GitHub Releases.
 
-## Componentes
+## Funciones
 
-- `server/mythos-api/`: API en Go (sin dependencias externas) con auth por token, SSE en vivo, historial agregado, picos del backup, motor de alertas y stream de alertas.
-- `tools/mythos-monitor.py`: colector ligero que escribe JSONL cada 60 s en reposo y cada 10 s en la ventana pico 02:50–03:50. Retención 35 días. Incluye CPU, RAM, disco, I/O, RAPL, batería/AC, temperaturas, ventilador y contadores de la API de Beto.
-- `tools/mythos-api.service`, `tools/mythos-monitor.service`, `tools/mythos-backlight-off.service`: unidades systemd.
-- `tools/mythos-report.py`: resumen de reposo vs pico desde los JSONL.
-- `android/`: app Android (`com.controlithos.app`, versión 0.3.0):
-  - perfiles múltiples por servidor en **SQLite** (`controlithos.db`, tablas `profiles` y `settings`) con migración desde el JSON anterior;
+- **Servidor de métricas en Go** sin dependencias externas: API con token, SSE en vivo, historial agregado, picos de la ventana configurable, alertas y resumen de pico.
+- **Colector ligero en Python**: escribe JSONL cada 60 s en reposo y cada 10 s en la ventana pico (por defecto 02:50–03:50). Retención por defecto: 35 días. Incluye un colector opcional para un contenedor/servicio de interés.
+- **App Android** en Kotlin + Jetpack Compose:
+  - perfiles múltiples por servidor en SQLite local;
   - tokens cifrados con AES-256-GCM y clave aleatoria de AndroidKeyStore;
   - avatar GIF local por servidor;
-  - dashboard en vivo por SSE, sensores, historial y pico de las 03:00;
-  - alertas nativas en segundo plano (`AlertService` en primer plano + `/api/v1/alerts/stream`, sin ntfy/UnifiedPush);
-  - **3 temas**: `Abismo` (predeterminado), `Cristal` (líquido, estilo Apple) y `Aero` (Frutiger Aero), guardados en SQLite;
-  - actualizaciones integradas: comprueba GitHub Releases, descarga el APK y lanza el instalador de Android.
+  - dashboard en vivo, sensores, historial y gráficas expandibles una por una;
+  - tres temas: **Abismo** (predeterminado), **Cristal** (cristal líquido flotante) y **Aero** (Frutiger Aero);
+  - alertas nativas en segundo plano sin servicios de terceros;
+  - actualizaciones integradas desde GitHub Releases.
 
-## Servidor
+## Arquitectura
 
-El API escucha solo en `127.0.0.1:8787` y se publica en el tailnet con:
+```
+Servidor Linux
+  mythos-monitor.py  ->  /var/log/mythos-monitor/metrics-YYYY-MM-DD.jsonl
+  mythos-api (Go)    ->  lee JSONL + muestrea en vivo, evalúa alertas
+                         127.0.0.1:8787  <-  tailscale serve (HTTPS, solo tailnet)
+                                                ^
+Android (Controlithos)  -- HTTPS + token ------+
+  SSE en vivo / historial / picos / alertas / stream de alertas
+```
+
+## Inicio rápido
+
+### 1. Clonar el repositorio en el servidor
+
+Clona el repo directamente en el servidor donde correrá el monitoreo; ahí se configuran los servicios y la red (Tailscale):
+
+```bash
+git clone https://github.com/Alejandro-ZetaZeta/Controlithos.git
+cd Controlithos
+```
+
+En el servidor hacen falta Python 3 (colector), Go 1.22+ (o compilar el binario en tu equipo y copiarlo) y, para la red privada, Tailscale. La guía paso a paso está en [docs/SERVIDOR.md](docs/SERVIDOR.md).
+
+Resumen del servidor:
+
+```bash
+# Colector
+sudo install -m 0755 tools/mythos-monitor.py /usr/local/sbin/mythos-monitor.py
+sudo install -d -m 0755 /var/log/mythos-monitor
+# API
+cd server/mythos-api
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/mythos-api .
+sudo install -m 0755 /tmp/mythos-api /usr/local/sbin/mythos-api
+```
+
+Copia las unidades de `tools/` a `/etc/systemd/system/`, crea `/etc/mythos-api/config.json` a partir de `server/mythos-api/config.example.json` con un token largo y aleatorio, y activa los servicios. Después publica la API solo en tu tailnet:
 
 ```bash
 sudo tailscale serve --bg --https=8443 http://127.0.0.1:8787
 ```
 
-El token está en `/etc/mythos-api/config.json` (root, 0600). No se versiona.
+El puerto `8787` queda escuchando solo en `127.0.0.1`; Tailscale termina el HTTPS y solo los dispositivos de tu tailnet pueden entrar. No se necesita abrir puertos en el router ni exponer la API a Internet.
 
-Umbrales de alerta configurables: temperatura, CPU, RAM, disco usado/libre y respuestas 5xx de Beto. El resumen del pico de las 03:00 se emite a las 03:50.
+### 2. App Android
 
-## Android
+- Instala la última release desde [GitHub Releases](https://github.com/Alejandro-ZetaZeta/Controlithos/releases) o compila con `android/gradlew assembleDebug` / `assembleRelease`.
+- En **Ajustes → Actualizaciones** la app consulta la última release y descarga e instala el APK (Android pedirá permitir instalar apps desconocidas la primera vez).
+- En la app: **Añadir servidor** → URL `https://<tu-servidor>.<tu-tailnet>.ts.net:8443` y el token del servidor.
+- Instala Tailscale en el teléfono con la misma cuenta para llegar al servidor desde fuera de casa.
 
-Compilar:
+Compilar la app:
 
 ```powershell
-$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
 cd android
-.\gradlew.bat assembleDebug
 .\gradlew.bat assembleRelease
 ```
 
-La build `release` se firma con `android/keystore.properties` (ignorado por git) o con variables de entorno `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+Requiere Android SDK (compileSdk 37). La build release se firma con `android/keystore.properties` o con las variables `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` y `KEY_PASSWORD`.
 
-La app usa HTTPS dentro de Tailscale (`https://<servidor>.<tailnet>.ts.net:8443`). Para alertas en segundo plano hay que permitir notificaciones y desactivar la optimización de batería para Controlithos.
+## Temas
 
-## Publicar una release
+- **Abismo**: petróleo profundo, serif en títulos y datos en monoespaciada (predeterminado).
+- **Cristal**: fondo pastel con orbes suaves, tarjetas flotantes redondeadas de cristal translúcido y sombras; azul iOS.
+- **Aero**: cielo brillante con nubes, burbujas y colina aqua; paneles con brillo superior y borde blanco.
 
-El workflow `.github/workflows/release.yml` se dispara al subir un tag `v*`, valida que coincida con `versionName` de `android/app/build.gradle.kts`, firma el APK con el keystore de release y crea el GitHub Release con el APK adjunto.
+El tema se cambia en **Ajustes → Tema de la app** y se guarda en SQLite.
 
-Configura una vez en GitHub (`Settings → Secrets and variables → Actions`):
+### Vista previa
 
-- `KEYSTORE_BASE64`: keystore `android/keystore/controlithos-release.jks` en base64.
-- `KEYSTORE_PASSWORD`: contraseña del keystore.
-- `KEY_ALIAS`: alias de la clave (`controlithos`).
-- `KEY_PASSWORD`: contraseña de la clave.
+| Abismo (predeterminado) | Cristal | Aero |
+|---|---|---|
+| ![Abismo](docs/screenshots/tema-abismo.jpg) | ![Cristal](docs/screenshots/tema-cristal.jpg) | ![Aero](docs/screenshots/tema-aero.jpg) |
 
-Publicar:
+![Gráfica expandida](docs/screenshots/grafica-expandida.jpg)
+
+Las capturas se tomaron con datos de demostración desde el emulador de Android.
+
+## Publicar una release (tags)
+
+El workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) se dispara al subir un tag `v*`:
+
+1. Valida que el tag coincida con `versionName` en `android/app/build.gradle.kts`.
+2. Firma el APK release con el keystore guardado en secretos de GitHub.
+3. Verifica la firma y crea el GitHub Release con el APK adjunto.
+
+Secretos necesarios en GitHub (`Settings → Secrets and variables → Actions`):
+
+| Secreto | Contenido |
+|---|---|
+| `KEYSTORE_BASE64` | Archivo `.jks` de release en base64 |
+| `KEYSTORE_PASSWORD` | Contraseña del keystore |
+| `KEY_ALIAS` | Alias de la clave de firma |
+| `KEY_PASSWORD` | Contraseña de la clave |
+
+Publicar una versión:
 
 ```bash
-git tag v0.3.0
+git tag v0.4.0
 git push origin main --follow-tags
 ```
 
-El repositorio debe ser público para que la app consulte `releases/latest` sin token. La app compara el tag con su `versionName`; al pulsar descargar e instalar abre el instalador de Android (la primera vez hay que permitir "instalar apps desconocidas" para Controlithos).
+El repositorio debe ser público para que la app consulte `releases/latest` sin token. La primera instalación de una build release debe hacerse manualmente si venías de una build debug (firma distinta); las siguientes actualizaciones desde la app conservan los datos.
 
-## Historial de datos en el teléfono
+## Documentación
 
-- SQLite: perfiles y ajustes (tema).
-- AndroidKeyStore: clave AES-256-GCM para los tokens; nunca se guarda una contraseña fija.
-- Archivos privados: GIFs de perfil.
-- Servidor: historial JSONL de 35 días y alertas.
+- [docs/SERVIDOR.md](docs/SERVIDOR.md): instalación del colector y API en el servidor, systemd, Tailscale, firewall y verificación.
+- [docs/CONFIGURACION.md](docs/CONFIGURACION.md): intervalos, retención, ventana pico (activar/desactivar/ajustar), integración con servicios de interés, alertas, notificaciones nativas, almacenamiento local y temas.
+- [docs/ANDROID.md](docs/ANDROID.md): estructura de la app, temas, actualizaciones, compilación y firma.
 
-## Notas
+## Datos en el teléfono
 
-- La build `release` usa una firma distinta a la debug de v0.2: para pasar de v0.2 debug a v0.3 release hay que desinstalar la app vieja e instalar el APK release una vez. A partir de ahí las actualizaciones desde la app conservan los datos.
-- El paquete antiguo `com.mythosmaxims.monitor` no se actualiza con este proyecto.
+- **SQLite** (`controlithos.db`): perfiles de servidores y ajustes (tema).
+- **AndroidKeyStore**: clave AES-256 aleatoria para cifrar los tokens; no hay contraseñas fijas en el código.
+- **Archivos privados**: GIFs de perfil.
+- El historial y las alertas viven en el servidor.
+
+## Licencia y atribución
+
+Distribuido bajo **Apache License 2.0** (ver [LICENSE](LICENSE)). Puedes usar, modificar y redistribuir el código libremente, pero si haces un fork o publicas una versión modificada debes conservar la licencia y el archivo [NOTICE](NOTICE) con el crédito al autor original:
+
+**Controlithos — Copyright 2026 Alejandro-ZetaZeta**  
+https://github.com/Alejandro-ZetaZeta/Controlithos

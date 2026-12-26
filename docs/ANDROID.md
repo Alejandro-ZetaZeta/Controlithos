@@ -1,0 +1,43 @@
+# App Android
+
+Paquete: `com.controlithos.app` · Kotlin + Jetpack Compose · minSdk 28 · targetSdk 36 · compileSdk 37.
+
+## Estructura
+
+- `MainActivity.kt`: arranque, splash, tema global, navegación entre perfiles/ajustes y comprobación de actualizaciones.
+- `ProfileScreens.kt`: lista de servidores y formulario de alta.
+- `DashboardScreen.kt`: dashboard en vivo, sensores, alertas, pico y accesos a gráficas.
+- `ExpandedChart.kt`: visor de gráfica expandida por métrica con rangos, ejes y estadísticas.
+- `SettingsScreen.kt`: temas, actualizaciones, segundo plano y datos.
+- `ProfileStore.kt`: SQLite (`controlithos.db`), cifrado de tokens con AndroidKeyStore, GIFs.
+- `AlertService.kt` / `AlertNotifier.kt`: alertas nativas en segundo plano por SSE.
+- `UpdateManager.kt`: consulta y descarga de releases de GitHub, instalación vía FileProvider.
+- `Theme.kt`: paletas y componentes de los tres temas (Abismo, Cristal, Aero).
+
+## Compilar
+
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+cd android
+.\gradlew.bat assembleDebug
+.\gradlew.bat assembleRelease
+```
+
+La build `release` toma la firma de `android/keystore.properties` (ignorado por git):
+
+```properties
+storeFile=keystore/controlithos-release.jks
+storePassword=...
+keyAlias=controlithos
+keyPassword=...
+```
+
+O de las variables `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` (usadas en GitHub Actions).
+
+## Actualizaciones
+
+`UpdateManager` consulta `releases/latest` del repo público. En **Ajustes → Actualizaciones** se puede buscar, descargar con barra de progreso e invocar el instalador. Para instalar la primera vez desde el APK hay que permitir "instalar apps desconocidas" para Controlithos. Las releases firmadas con la misma clave se instalan encima conservando SQLite, tema, perfiles y tokens.
+
+## Alertas en segundo plano
+
+`AlertService` es un servicio en primer plano (`foregroundServiceType="specialUse"`) que mantiene una conexión SSE a `/api/v1/alerts/stream` por cada perfil. El servidor evalúa las alertas y las emite; la app convierte cada evento en una notificación nativa. Se recomienda desactivar la optimización de batería de Controlithos en los ajustes de Android para que el servicio no se detenga.

@@ -182,8 +182,8 @@ func (e *AlertEngine) conditions(sample map[string]any) map[string]alertConditio
 	}
 	if api, ok := sample["api"].(map[string]any); ok {
 		if n := inum(api, "api_5xx"); n > 0 {
-			out["beto_api_5xx"] = alertCondition{
-				Key: "beto_api_5xx", Severity: "warning", Title: "Errores 5xx en API de Beto",
+			out["service_api_5xx"] = alertCondition{
+				Key: "service_api_5xx", Severity: "warning", Title: "Errores 5xx en la API del servicio",
 				Message: fmt.Sprintf("%d respuestas 5xx de la API en el último intervalo", n),
 				Value:   float64(n), Threshold: 0,
 			}
@@ -343,11 +343,11 @@ func (e *AlertEngine) SetLatest(sample map[string]any) {
 }
 
 func (e *AlertEngine) maybePeakSummary(now time.Time) {
-	if !e.cfg.Alerts.Enabled || !e.cfg.Alerts.PeakSummary {
+	if !e.cfg.Alerts.Enabled || !e.cfg.Alerts.PeakSummary || !e.cfg.PeakEnabled {
 		return
 	}
 	loc := now.In(time.Local)
-	if loc.Hour()*60+loc.Minute() < 3*60+50 {
+	if loc.Hour()*60+loc.Minute() < e.cfg.PeakEndMin() {
 		return
 	}
 	day := loc.Format("2006-01-02")
@@ -357,7 +357,7 @@ func (e *AlertEngine) maybePeakSummary(now time.Time) {
 	if last == day {
 		return
 	}
-	peaks := buildPeaks(e.cfg.LogDir, day, now)
+	peaks := buildPeaksWindow(e.cfg.LogDir, day, now, e.cfg.PeakStartMin(), e.cfg.PeakEndMin())
 	samples := inum(peaks, "samples")
 	if samples == 0 {
 		return

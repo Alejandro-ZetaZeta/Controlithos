@@ -1,4 +1,4 @@
-﻿package com.controlithos.app
+package com.controlithos.app
 
 import org.json.JSONArray
 import org.json.JSONObject
@@ -46,8 +46,8 @@ data class LiveMetrics(
     val battStatus: String?,
     val battCapacity: Int?,
     val mode: String,
-    val betoMemMb: Double? = null,
-    val betoCpuPct: Double? = null,
+    val serviceMemMb: Double? = null,
+    val serviceCpuPct: Double? = null,
     val apiPredict: Int = 0,
     val apiTotal: Int = 0,
     val apiHealth: Int = 0,
@@ -156,7 +156,7 @@ private fun JSONObject.numMap(key: String): Map<String, Double> {
 }
 
 fun parseLive(o: JSONObject, fromMonitor: Boolean = false): LiveMetrics {
-    val beto = o.optJSONObject("beto")
+    val service = o.optJSONObject("service") ?: o.optJSONObject("beto")
     val api = o.optJSONObject("api")
     return LiveMetrics(
         ts = o.str("ts"),
@@ -180,8 +180,8 @@ fun parseLive(o: JSONObject, fromMonitor: Boolean = false): LiveMetrics {
         battStatus = if (!o.has("batt_status") || o.isNull("batt_status")) null else o.optString("batt_status"),
         battCapacity = o.dInt("batt_capacity"),
         mode = o.str("mode", "idle"),
-        betoMemMb = beto?.dNum("mem_mb"),
-        betoCpuPct = beto?.dNum("cpu_pct"),
+        serviceMemMb = service?.dNum("mem_mb"),
+        serviceCpuPct = service?.dNum("cpu_pct"),
         apiPredict = api?.dInt("api_predict") ?: 0,
         apiTotal = api?.dInt("total") ?: 0,
         apiHealth = api?.dInt("health") ?: 0,

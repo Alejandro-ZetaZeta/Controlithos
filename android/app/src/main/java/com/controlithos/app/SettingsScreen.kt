@@ -24,13 +24,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -108,10 +115,13 @@ fun SettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        TextButton(onClick = onBack, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
-            Text("‹ Volver", style = MythSmall.copy(color = MythCyan))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = MythCyan)
+            }
+            Spacer(Modifier.width(4.dp))
+            Text("Ajustes", style = MythTitle)
         }
-        Text("Ajustes", style = MythTitle)
         Text("Apariencia, actualizaciones y datos de la app", style = MythSmall)
 
         MythPanel(modifier = Modifier.fillMaxWidth()) {
@@ -164,7 +174,7 @@ fun SettingsScreen(
                             Text(theme.description, style = MythSmall.copy(fontSize = 11.sp))
                         }
                         if (selected) {
-                            Text("✓", style = MythData.copy(color = MythCyan, fontSize = 20.sp))
+                            Icon(Icons.Default.Check, contentDescription = "Tema seleccionado", tint = MythCyan, modifier = Modifier.size(22.dp))
                         }
                     }
                 }
@@ -191,6 +201,8 @@ fun SettingsScreen(
                     onClick = checkForUpdates,
                     border = BorderStroke(1.dp, MythLine),
                 ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, tint = MythCyan, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text("Buscar actualización", style = MythSmall.copy(color = MythCyan))
                 }
             }
@@ -234,7 +246,7 @@ fun SettingsScreen(
                     Text("Descargando… $progress%", style = MythSmall)
                 } else {
                     val file = downloadedFile
-                    Button(
+                    MythPrimaryButton(
                         onClick = {
                             if (file == null) {
                                 scope.launch {
@@ -270,13 +282,18 @@ fun SettingsScreen(
                                 }
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = MythCyan, contentColor = MythOnAccent),
-                        shape = RoundedCornerShape(LocalPalette.current.corner),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
+                        Icon(
+                            painter = painterResource(if (file == null) R.drawable.ic_download else R.drawable.ic_stat_controlithos),
+                            contentDescription = null,
+                            tint = MythOnAccent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             if (file == null) "Descargar e instalar" else "Instalar actualización",
-                            style = MythBody.copy(color = MythOnAccent),
+                            style = MythBody.copy(color = MythOnAccent, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
                         )
                     }
                     if (file != null && !canInstall) {
@@ -318,6 +335,8 @@ fun SettingsScreen(
                 },
                 border = BorderStroke(1.dp, MythLine),
             ) {
+                Icon(Icons.Default.Settings, contentDescription = null, tint = MythCyan, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
                 Text("Abrir ajustes de la app", style = MythSmall.copy(color = MythCyan))
             }
         }

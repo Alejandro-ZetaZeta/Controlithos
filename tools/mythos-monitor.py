@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Muestreador ligero para MythosMaxims: CPU, RAM, disco, I/O, RAPL, bateria y API de Beto.
+"""Muestreador ligero para Controlithos: CPU, RAM, disco, I/O, RAPL, batería, sensores y servicio opcional.
 
-Escribe JSONL en /var/log/mythos-monitor/metrics-YYYY-MM-DD.jsonl.
-Cada 60 s en reposo y cada 10 s en la ventana pico 02:50-03:50 (hora local),
-que cubre los cron de backup (03:00 main, 03:15 staging, 03:30 audit export).
+Escribe JSONL en /var/log/mythos-monitor/metrics-YYYY-MM-DD.jsonl (configurable con
+CONTROLITHOS_LOG_DIR). Cada CONTROLITHOS_IDLE_INTERVAL segundos en reposo y cada
+CONTROLITHOS_PEAK_INTERVAL segundos en la ventana pico (por defecto 02:50-03:50).
 """
 import glob
 import json
@@ -16,21 +16,50 @@ import threading
 import time
 from datetime import datetime, timedelta
 
-LOG_DIR = "/var/log/mythos-monitor"
-IDLE_INTERVAL = 60
-PEAK_INTERVAL = 10
-PEAK_START = (2, 50)
-PEAK_END = (3, 50)
-RETAIN_DAYS = 35
+def _env_int(name, default, minimum=1):
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        return default
+
+
+def _env_hm(name, default):
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        h, m = raw.split(":", 1)
+        return (int(h) % 24, int(m) % 60)
+    except Exception:
+        return default
+
+
+LOG_DIR = os.environ.get("CONTROLITHOS_LOG_DIR", "/var/log/mythos-monitor")
+IDLE_INTERVAL = _env_int("CONTROLITHOS_IDLE_INTERVAL", 60, 5)
+PEAK_INTERVAL = _env_int("CONTROLITHOS_PEAK_INTERVAL", 10, 2)
+PEAK_START = _env_hm("CONTROLITHOS_PEAK_START", (2, 50))
+PEAK_END = _env_hm("CONTROLITHOS_PEAK_END", (3, 50))
+PEAK_ENABLED = PEAK_START != PEAK_END
+RETAIN_DAYS = _env_int("CONTROLITHOS_RETENTION_DAYS", 35, 1)
+SERVICE_PROCESS_MATCH = os.environ.get("CONTROLITHOS_SERVICE_PROCESS", "backend.app.main:app").strip()
 PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
 CLK_TCK = os.sysconf("SC_CLK_TCK")
 REQ_RE = re.compile(r'"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) (\S+) HTTP/[^"]+" (\d{3})')
-API_ENDPOINTS = {
+_DEFAULT_ENDPOINTS = {
     "/api/predict",
     "/api/predict/batch",
     "/api/predict/benchmark",
     "/api/predict/benchmark/batch",
 }
+_env_endpoints = os.environ.get("CONTROLITHOS_SERVICE_ENDPOINTS", "").strip()
+API_ENDPOINTS = (
+    {p.strip() for p in _env_endpoints.split(",") if p.strip()}
+    if _env_endpoints
+    else _DEFAULT_ENDPOINTS
+)
 
 
 def read_text(path):
@@ -147,16 +176,22 @@ def power_state():
 
 
 def is_peak(dt):
-    hm = dt.hour * 60 + dt.minute
-    return PEAK_START[0] * 60 + PEAK_START[1] <= hm < PEAK_END[0] * 60 + PEAK_END[1]
+    if not PEAK_ENABLED:
+        return False
+    start = PEAK_START[0] * 60 + PEAK_START[1]
+    end = PEAK_END[0] * 60 + PEAK_END[1]
+    cur = dt.hour * 60 + dt.minute
+    if start <= end:
+        return start <= cur < end
+    return cur >= start or cur < end
 
 
 def round_or_none(v, nd=3):
     return None if v is None else round(v, nd)
 
 
-class BetoWatcher:
-    """Localiza el contenedor de Beto por el proceso uvicorn y lee su cgroup y logs."""
+class ServiceWatcher:
+    """Seguimiento opcional de un contenedor de servicio (cgroup y conteo de peticiones)."""
 
     def __init__(self):
         self.cid = None
@@ -178,7 +213,7 @@ class BetoWatcher:
                     cmd = f.read()
             except OSError:
                 continue
-            if b"backend.app.main:app" not in cmd:
+            if not SERVICE_PROCESS_MATCH or SERVICE_PROCESS_MATCH.encode() not in cmd:
                 continue
             pid = cmd_path.split("/")[2]
             try:
@@ -331,7 +366,7 @@ class Sampler:
         self.prev_disk = None
         self.prev_rapl = None
         self.prev_procs = {}
-        self.beto = BetoWatcher()
+        self.service = ServiceWatcher()
         self.last_prune = 0.0
 
     def procs(self, dt):
@@ -440,9 +475,9 @@ class Sampler:
             rec["rapl_w"] = None
         self.prev_rapl = r
 
-        self.beto.discover(now)
-        rec["beto"] = self.beto.read_cgroup(dt)
-        rec["api"] = self.beto.poll_api()
+        self.service.discover(now)
+        rec["service"] = self.service.read_cgroup(dt)
+        rec["api"] = self.service.poll_api()
         rec.update(power_state())
         temps, fans = hwmon_sensors()
         rec["temps_c"] = temps
@@ -468,7 +503,7 @@ class Sampler:
 def next_wake(now, peak):
     step = PEAK_INTERVAL if peak else IDLE_INTERVAL
     next_t = (math.floor(now / step) + 1) * step
-    if not peak:
+    if not peak and PEAK_ENABLED:
         local = datetime.fromtimestamp(now).astimezone()
         candidate = local.replace(hour=PEAK_START[0], minute=PEAK_START[1], second=0, microsecond=0)
         if candidate.timestamp() <= now:

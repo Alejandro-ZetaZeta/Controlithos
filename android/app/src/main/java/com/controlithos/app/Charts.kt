@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -22,9 +23,11 @@ fun Sparkline(
     values: List<Float>,
     color: Color,
     modifier: Modifier = Modifier,
+    progress: Float = 1f,
 ) {
     Canvas(modifier = modifier) {
-        if (values.size < 2) return@Canvas
+        val reveal = progress.coerceIn(0f, 1f)
+        if (values.size < 2 || reveal <= 0f) return@Canvas
         val mn = values.minOrNull() ?: 0f
         val mx = values.maxOrNull() ?: 1f
         val span = (mx - mn).let { if (it < 0.0001f) 1f else it }
@@ -36,12 +39,14 @@ fun Sparkline(
             val y = h - ((v - mn) / span) * h
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
-        drawPath(
-            path = path,
-            color = color,
-            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-        drawCircle(color = color, radius = 2.6.dp.toPx(), center = Offset(w, h - ((values.last() - mn) / span) * h))
+        clipRect(right = w * reveal) {
+            drawPath(
+                path = path,
+                color = color,
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+            drawCircle(color = color, radius = 2.6.dp.toPx(), center = Offset(w, h - ((values.last() - mn) / span) * h))
+        }
     }
 }
 

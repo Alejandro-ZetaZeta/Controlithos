@@ -26,7 +26,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -45,7 +47,7 @@ import androidx.core.view.WindowCompat
 
 enum class AppTheme(val key: String, val label: String, val description: String) {
     ABYSS("abyss", "Abismo", "El original: petróleo profundo, serif y datos en monoespaciada."),
-    GLASS("glass", "Cristal", "Líquido y flotante: cristal esmerilado, azul iOS y esquinas amplias."),
+    GLASS("glass", "Cristal", "Aurora oscura, cristal translúcido flotante y azul iOS."),
     AERO("aero", "Aero", "Frutiger Aero: cielo brillante, burbujas, brillo y verde aqua.");
 
     companion object {
@@ -113,31 +115,31 @@ private val AbyssPalette = MythPalette(
 
 private val GlassPalette = MythPalette(
     kind = AppTheme.GLASS,
-    bg = Color(0xFFBBD7FF),
-    gradient = listOf(Color(0xFFB6D3FF), Color(0xFFE3CCFF), Color(0xFFB9EFE8)),
-    panel = Color(0xCCFFFFFF),
-    panelHi = Color(0x99FFFFFF),
-    line = Color(0x99FFFFFF),
-    text = Color(0xFF0B1F33),
-    muted = Color(0xFF445A70),
-    accent = Color(0xFF007AFF),
+    bg = Color(0xFF0A1238),
+    gradient = listOf(Color(0xFF0A1238), Color(0xFF2A1B6B), Color(0xFF0A3A6C), Color(0xFF0A5966)),
+    panel = Color(0x780E193A),
+    panelHi = Color(0x2EFFFFFF),
+    line = Color(0x40FFFFFF),
+    text = Color(0xFFF5F8FF),
+    muted = Color(0xFFB9C8E8),
+    accent = Color(0xFF64D2FF),
     onAccent = Color(0xFFFFFFFF),
-    amber = Color(0xFFFF9500),
-    coral = Color(0xFFFF3B30),
-    violet = Color(0xFFAF52DE),
+    amber = Color(0xFFFFD166),
+    coral = Color(0xFFFF6B7A),
+    violet = Color(0xFFC4A1FF),
     titleFont = FontFamily.SansSerif,
     bodyFont = FontFamily.SansSerif,
     dataFont = FontFamily.SansSerif,
     corner = 30.dp,
-    borderWidth = 1.1.dp,
-    shadow = 14.dp,
-    panelGradient = listOf(Color(0xC9FFFFFF), Color(0x8FFFFFFF)),
-    panelBorder = Color(0xE6FFFFFF),
-    shadowColor = Color(0x33122B4A),
-    buttonGradient = listOf(Color(0xFF3FA6FF), Color(0xFF007AFF)),
+    borderWidth = 1.dp,
+    shadow = 18.dp,
+    panelGradient = listOf(Color(0x73141F45), Color(0x470B1530)),
+    panelBorder = Color(0x66FFFFFF),
+    shadowColor = Color(0x80020A20),
+    buttonGradient = listOf(Color(0xFF4CB8FF), Color(0xFF0A6CF0)),
     buttonCorner = 26.dp,
     decor = 1,
-    lightBars = true,
+    lightBars = false,
 )
 
 private val AeroPalette = MythPalette(
@@ -274,6 +276,92 @@ fun MythosTheme(themeKey: String, content: @Composable () -> Unit) {
     }
 }
 
+private fun Modifier.glassSurface(palette: MythPalette, accent: Color?): Modifier {
+    val shape = RoundedCornerShape(palette.corner)
+    val shadowLayers = 10
+    val shadowed = this.drawBehind {
+        if (palette.shadow <= 0.dp) return@drawBehind
+        val cr = palette.corner.toPx()
+        val maxGrow = palette.shadow.toPx() * 0.42f
+        val baseShift = palette.shadow.toPx() * 0.22f
+        for (i in shadowLayers downTo 1) {
+            val f = i / shadowLayers.toFloat()
+            val grow = maxGrow * f
+            val dy = baseShift * (0.35f + 0.65f * f)
+            drawRoundRect(
+                color = Color(0xFF020817).copy(alpha = 0.038f),
+                topLeft = Offset(-grow, -grow + dy),
+                size = Size(size.width + grow * 2f, size.height + grow * 2f),
+                cornerRadius = CornerRadius(cr + grow, cr + grow),
+            )
+        }
+    }
+    return shadowed
+        .clip(shape)
+        .drawBehind {
+            val radius = CornerRadius(palette.corner.toPx(), palette.corner.toPx())
+            val stroke = palette.borderWidth.toPx()
+            // Vidrio base: tinte oscuro translúcido que deja ver el aurora de fondo.
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = palette.panelGradient,
+                    startY = 0f,
+                    endY = size.height,
+                ),
+                cornerRadius = radius,
+            )
+            // Luz difusa superior izquierda, como un reflejo sobre el vidrio.
+            drawRoundRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                    center = Offset(size.width * 0.18f, 0f),
+                    radius = size.width * 0.95f,
+                ),
+                cornerRadius = radius,
+            )
+            // Reflejo vertical suave en la mitad superior.
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
+                    startY = 0f,
+                    endY = size.height * 0.55f,
+                ),
+                cornerRadius = radius,
+            )
+            // Borde con gradiente especular: más luz arriba-izquierda, más tenue abajo.
+            val borderColors = if (accent != null) {
+                listOf(accent.copy(alpha = 0.80f), accent.copy(alpha = 0.35f))
+            } else {
+                listOf(
+                    Color.White.copy(alpha = 0.60f),
+                    Color.White.copy(alpha = 0.14f),
+                    Color.White.copy(alpha = 0.30f),
+                )
+            }
+            drawRoundRect(
+                brush = Brush.linearGradient(
+                    colors = borderColors,
+                    start = Offset(0f, 0f),
+                    end = Offset(size.width, size.height),
+                ),
+                cornerRadius = radius,
+                style = Stroke(width = stroke),
+            )
+            // Filo interior muy sutil para dar grosor al cristal.
+            val inset = 1.6.dp.toPx()
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.08f),
+                topLeft = Offset(inset, inset),
+                size = Size(size.width - inset * 2f, size.height - inset * 2f),
+                cornerRadius = CornerRadius(
+                    (palette.corner - 1.6.dp).toPx().coerceAtLeast(0f),
+                    (palette.corner - 1.6.dp).toPx().coerceAtLeast(0f),
+                ),
+                style = Stroke(width = 0.8.dp.toPx()),
+            )
+        }
+}
+
 @Composable
 fun MythPanel(
     modifier: Modifier = Modifier,
@@ -283,6 +371,14 @@ fun MythPanel(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalPalette.current
+    if (palette.kind == AppTheme.GLASS) {
+        var m = modifier.glassSurface(palette, accent)
+        if (onClick != null) m = m.clickable { onClick() }
+        Box(modifier = m) {
+            Column(modifier = Modifier.padding(contentPadding), content = content)
+        }
+        return
+    }
     val shape = RoundedCornerShape(palette.corner)
     var boxModifier = modifier
     if (palette.shadow > 0.dp) {
@@ -302,17 +398,6 @@ fun MythPanel(
     }
     Box(modifier = boxModifier) {
         when (palette.kind) {
-            AppTheme.GLASS -> Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.24f), Color.Transparent),
-                            startY = 0f,
-                            endY = 260f,
-                        )
-                    ),
-            )
             AppTheme.AERO -> Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -324,7 +409,7 @@ fun MythPanel(
                         )
                     ),
             )
-            AppTheme.ABYSS -> Unit
+            else -> Unit
         }
         Column(modifier = Modifier.padding(contentPadding), content = content)
     }
@@ -382,51 +467,29 @@ fun MythBackdrop(content: @Composable () -> Unit) {
     ) {
         when (palette.decor) {
             1 -> Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF6AAEFF).copy(alpha = 0.82f), Color.Transparent),
-                        center = Offset(size.width * 0.08f, size.height * 0.14f),
-                        radius = size.width * 0.72f,
-                    ),
-                    radius = size.width * 0.72f,
-                    center = Offset(size.width * 0.08f, size.height * 0.14f),
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFD09BFF).copy(alpha = 0.80f), Color.Transparent),
-                        center = Offset(size.width * 0.95f, size.height * 0.10f),
-                        radius = size.width * 0.62f,
-                    ),
-                    radius = size.width * 0.62f,
-                    center = Offset(size.width * 0.95f, size.height * 0.10f),
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF7DE8DD).copy(alpha = 0.78f), Color.Transparent),
-                        center = Offset(size.width * 0.92f, size.height * 0.72f),
-                        radius = size.width * 0.74f,
-                    ),
-                    radius = size.width * 0.74f,
-                    center = Offset(size.width * 0.92f, size.height * 0.72f),
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFFFB5D2).copy(alpha = 0.72f), Color.Transparent),
-                        center = Offset(size.width * 0.12f, size.height * 0.92f),
-                        radius = size.width * 0.65f,
-                    ),
-                    radius = size.width * 0.65f,
-                    center = Offset(size.width * 0.12f, size.height * 0.92f),
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.22f), Color.Transparent),
-                        center = Offset(size.width * 0.55f, size.height * 0.42f),
-                        radius = size.width * 0.45f,
-                    ),
-                    radius = size.width * 0.45f,
-                    center = Offset(size.width * 0.55f, size.height * 0.42f),
-                )
+                fun orb(fx: Float, fy: Float, radiusFactor: Float, color: Color, alpha: Float) {
+                    val center = Offset(size.width * fx, size.height * fy)
+                    val radius = size.width * radiusFactor
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                color.copy(alpha = alpha),
+                                color.copy(alpha = alpha * 0.55f),
+                                Color.Transparent,
+                            ),
+                            center = center,
+                            radius = radius,
+                        ),
+                        radius = radius,
+                        center = center,
+                    )
+                }
+                orb(0.05f, 0.12f, 0.78f, Color(0xFF2F6BFF), 0.95f)
+                orb(0.98f, 0.05f, 0.66f, Color(0xFF8B5CF6), 0.90f)
+                orb(1.00f, 0.64f, 0.64f, Color(0xFF19D3E6), 0.72f)
+                orb(0.10f, 0.90f, 0.72f, Color(0xFF3B82F6), 0.72f)
+                orb(0.80f, 0.92f, 0.55f, Color(0xFFEC4899), 0.56f)
+                orb(0.52f, 0.44f, 0.38f, Color(0xFFFF9F6B), 0.30f)
             }
             2 -> Canvas(modifier = Modifier.fillMaxSize()) {
                 drawCircle(

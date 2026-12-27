@@ -2,6 +2,9 @@ package com.controlithos.app
 
 import android.os.Handler
 import android.os.Looper
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -168,41 +171,89 @@ fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = MythCyan)
                 }
-                Spacer(Modifier.width(2.dp))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                GifAvatar(profile.gifPath, profile.name, 50.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(profile.name, style = MythSection, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.weight(1f))
+                Row(
+                    modifier = Modifier.padding(end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .background(
+                                if (connected) MythCyan else MythCoral,
+                                RoundedCornerShape(5.dp),
+                            ),
+                    )
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        status?.info?.model?.ifBlank { profile.baseUrl.removePrefix("https://") }
-                            ?: profile.baseUrl.removePrefix("https://"),
-                        style = MythSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        if (connected) "En vivo" else "Sin conexión",
+                        style = MythSmall.copy(color = if (connected) MythCyan else MythCoral),
                     )
                 }
-                Column(horizontalAlignment = Alignment.End) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(
-                                    if (connected) MythCyan else MythCoral,
-                                    RoundedCornerShape(4.dp),
-                                ),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (connected) "En vivo" else "Sin conexión", style = MythSmall.copy(color = if (connected) MythCyan else MythCoral))
-                    }
-                    if (live?.mode == "peak") {
-                        Text("Ventana pico", style = MythSmall.copy(color = MythAmber))
-                    }
-                    if (status?.info?.os?.isNotBlank() == true) {
-                        Text(status?.info?.os ?: "", style = MythSmall.copy(fontSize = 10.sp), maxLines = 1)
-                    }
-                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                GifAvatar(
+                    path = profile.gifPath,
+                    name = profile.name,
+                    size = 112.dp,
+                    ringColor = if (!connected) MythCoral else null,
+                    ringWidth = 2.5.dp,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                profile.name,
+                style = MythTitle.copy(fontSize = 24.sp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(4.dp))
+            val modelText = status?.info?.model?.takeIf { it.isNotBlank() }
+            val osText = status?.info?.os?.takeIf { it.isNotBlank() }
+            if (modelText != null) {
+                Text(
+                    modelText,
+                    style = MythBody.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (osText != null) {
+                Text(
+                    osText,
+                    style = MythSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (modelText == null && osText == null) {
+                Text(
+                    profile.baseUrl.removePrefix("https://"),
+                    style = MythSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (live?.mode == "peak") {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Ventana pico",
+                    style = MythSmall.copy(color = MythAmber),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
 
@@ -231,6 +282,7 @@ fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
                         historyRange = r
                         history = null
                         historyError = null
+                        historyLoading = true
                     }
                 },
                 history = history,
@@ -258,6 +310,7 @@ fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
                     historyRange = r
                     history = null
                     historyError = null
+                    historyLoading = true
                 }
             },
             loading = historyLoading,
@@ -534,7 +587,13 @@ private fun ChartRow(
     values: List<Float>,
     color: Color,
     onExpand: (() -> Unit)? = null,
+    animationKey: Any? = null,
 ) {
+    val reveal = remember(animationKey) { Animatable(0f) }
+    LaunchedEffect(animationKey) {
+        reveal.snapTo(0f)
+        reveal.animateTo(1f, animationSpec = tween(durationMillis = 780, easing = FastOutSlowInEasing))
+    }
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = MythBody.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), modifier = Modifier.weight(1f))
@@ -555,6 +614,7 @@ private fun ChartRow(
             values = values,
             color = color,
             modifier = Modifier.fillMaxWidth().height(54.dp),
+            progress = reveal.value,
         )
     }
 }
@@ -608,12 +668,14 @@ private fun HistoryPanel(
             Text("Actualizando…", style = MythSmall.copy(color = MythMuted))
             Spacer(Modifier.height(6.dp))
         }
+        val chartKey = "${history?.range}-${pts.size}-${pts.first().t}-${pts.last().t}"
         ChartRow(
             label = "CPU media",
             detail = "${fmt(pts.last().cpuPct, 1, "%")} ahora · máx ${fmt(pts.maxOf { it.cpuMaxPct }, 1, "%")}",
             values = pts.map { it.cpuPct.toFloat() },
             color = MythCyan,
             onExpand = { onExpand("cpu") },
+            animationKey = chartKey,
         )
         val temps = pts.mapNotNull { it.tempMaxC?.toFloat() }
         if (temps.size >= 2) {
@@ -623,6 +685,7 @@ private fun HistoryPanel(
                 values = temps,
                 color = MythAmber,
                 onExpand = { onExpand("temp") },
+                animationKey = chartKey,
             )
         }
         ChartRow(
@@ -631,6 +694,7 @@ private fun HistoryPanel(
             values = pts.map { it.diskWriteMbps.toFloat() },
             color = MythViolet,
             onExpand = { onExpand("write") },
+            animationKey = chartKey,
         )
         Text(
             "Bloques de ${history?.bucketSeconds ?: 0} s · ${pts.size} puntos · ventana ${history?.range ?: range}",

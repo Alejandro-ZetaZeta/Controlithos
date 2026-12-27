@@ -7,6 +7,7 @@ import android.os.Looper
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +48,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -129,56 +132,21 @@ fun SettingsScreen(
             Spacer(Modifier.height(3.dp))
             Text("Elige el aspecto general. El predeterminado es Abismo.", style = MythSmall)
             Spacer(Modifier.height(10.dp))
-            for (theme in AppTheme.entries) {
-                val preview = themePalette(theme)
-                val selected = theme.key == themeKey
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .clickable { onThemeChange(theme.key) },
-                    shape = RoundedCornerShape(preview.corner),
-                    color = if (selected) MythCyan.copy(alpha = 0.16f) else Color.Transparent,
-                    border = BorderStroke(
-                        if (selected) 1.5.dp else 1.dp,
-                        if (selected) MythCyan else MythLine,
-                    ),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(
-                                Modifier
-                                    .size(28.dp)
-                                    .background(preview.gradient.first(), CircleShape),
-                            )
-                            Box(
-                                Modifier
-                                    .size(28.dp)
-                                    .background(preview.accent, CircleShape),
-                            )
-                            Box(
-                                Modifier
-                                    .size(28.dp)
-                                    .background(preview.panel, CircleShape),
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                theme.label + if (theme == AppTheme.ABYSS) " · predeterminado" else "",
-                                style = MythBody.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
-                            )
-                            Text(theme.description, style = MythSmall.copy(fontSize = 11.sp))
-                        }
-                        if (selected) {
-                            Icon(Icons.Default.Check, contentDescription = "Tema seleccionado", tint = MythCyan, modifier = Modifier.size(22.dp))
-                        }
-                    }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (theme in AppTheme.entries) {
+                    ThemePreviewCard(
+                        theme = theme,
+                        selected = theme.key == themeKey,
+                        onClick = { onThemeChange(theme.key) },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            Text(AppTheme.fromKey(themeKey).description, style = MythSmall)
         }
 
         MythPanel(modifier = Modifier.fillMaxWidth(), accent = MythCyan.copy(alpha = 0.45f)) {
@@ -356,5 +324,114 @@ fun SettingsScreen(
                 style = MythSmall.copy(fontSize = 11.sp),
             )
         }
+    }
+}
+
+@Composable
+private fun ThemePreviewCard(
+    theme: AppTheme,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val p = themePalette(theme)
+    val outerShape = RoundedCornerShape(20.dp)
+    val innerCorner = when (theme) {
+        AppTheme.GLASS -> 14.dp
+        AppTheme.AERO -> 10.dp
+        AppTheme.ABYSS -> 7.dp
+    }
+    Column(
+        modifier = modifier
+            .clip(outerShape)
+            .background(if (selected) MythCyan.copy(alpha = 0.12f) else Color.Transparent)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) MythCyan else MythLine.copy(alpha = 0.55f),
+                shape = outerShape,
+            )
+            .clickable { onClick() }
+            .padding(7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(96.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(Brush.linearGradient(p.gradient)),
+        ) {
+            if (p.decor == 2) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(22.dp)
+                        .background(Color.White.copy(alpha = 0.35f), CircleShape),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 11.dp)
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(innerCorner))
+                    .background(Brush.verticalGradient(p.panelGradient))
+                    .border(1.dp, p.panelBorder.copy(alpha = 0.75f), RoundedCornerShape(innerCorner)),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(horizontal = 8.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .width(28.dp)
+                            .height(4.dp)
+                            .background(p.text.copy(alpha = 0.88f), RoundedCornerShape(2.dp)),
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Box(
+                        Modifier
+                            .width(18.dp)
+                            .height(3.dp)
+                            .background(p.accent, RoundedCornerShape(2.dp)),
+                    )
+                }
+            }
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(22.dp)
+                        .background(MythCyan, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = "Tema seleccionado",
+                        tint = MythOnAccent,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            theme.label,
+            style = MythSmall.copy(color = MythSeafoam, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+            maxLines = 1,
+        )
+        Text(
+            when (theme) {
+                AppTheme.ABYSS -> "Predeterminado"
+                AppTheme.GLASS -> "Liquid glass"
+                AppTheme.AERO -> "Frutiger"
+            },
+            style = MythSmall.copy(fontSize = 9.sp),
+            maxLines = 1,
+        )
     }
 }

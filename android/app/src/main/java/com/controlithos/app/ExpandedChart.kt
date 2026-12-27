@@ -1,5 +1,8 @@
 package com.controlithos.app
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +43,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -93,6 +98,18 @@ fun ExpandedChartDialog(
     onDismiss: () -> Unit,
 ) {
     val series = seriesFor(metric, history)
+    val animKey = "${series.title}-${history?.range ?: range}-${series.points.size}-${series.points.lastOrNull()?.first ?: 0L}"
+    val chartReveal = remember(animKey) { Animatable(0f) }
+    LaunchedEffect(animKey) {
+        chartReveal.snapTo(0f)
+        chartReveal.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = 900,
+                easing = CubicBezierEasing(0.2f, 0.85f, 0.25f, 1f),
+            ),
+        )
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -216,21 +233,28 @@ fun ExpandedChartDialog(
                                         lineTo(0f, h)
                                         close()
                                     }
-                                    drawPath(
-                                        fill,
-                                        Brush.verticalGradient(
-                                            listOf(series.color.copy(alpha = 0.34f), series.color.copy(alpha = 0.02f)),
-                                        ),
-                                    )
-                                    drawPath(
-                                        line,
-                                        series.color,
-                                        style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                                    )
-                                    val lastX = xAt(pts.lastIndex)
-                                    val lastY = yAt(pts.last().second)
-                                    drawCircle(series.color, radius = 4.dp.toPx(), center = Offset(lastX, lastY))
-                                    drawCircle(Color.White.copy(alpha = 0.85f), radius = 1.8.dp.toPx(), center = Offset(lastX, lastY))
+                                    clipRect(
+                                        left = 0f,
+                                        top = 0f,
+                                        right = w * chartReveal.value.coerceIn(0f, 1f),
+                                        bottom = h,
+                                    ) {
+                                        drawPath(
+                                            fill,
+                                            Brush.verticalGradient(
+                                                listOf(series.color.copy(alpha = 0.34f), series.color.copy(alpha = 0.02f)),
+                                            ),
+                                        )
+                                        drawPath(
+                                            line,
+                                            series.color,
+                                            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                                        )
+                                        val lastX = xAt(pts.lastIndex)
+                                        val lastY = yAt(pts.last().second)
+                                        drawCircle(series.color, radius = 4.dp.toPx(), center = Offset(lastX, lastY))
+                                        drawCircle(Color.White.copy(alpha = 0.85f), radius = 1.8.dp.toPx(), center = Offset(lastX, lastY))
+                                    }
                                 }
                             }
                             val sdf = remember(range) {

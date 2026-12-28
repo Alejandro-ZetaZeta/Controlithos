@@ -20,24 +20,37 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun Sparkline(
-    values: List<Float>,
+    values: List<Float?>,
     color: Color,
     modifier: Modifier = Modifier,
     progress: Float = 1f,
 ) {
     Canvas(modifier = modifier) {
         val reveal = progress.coerceIn(0f, 1f)
-        if (values.size < 2 || reveal <= 0f) return@Canvas
-        val mn = values.minOrNull() ?: 0f
-        val mx = values.maxOrNull() ?: 1f
+        val clean = values.filterNotNull()
+        if (clean.size < 2 || reveal <= 0f) return@Canvas
+        val mn = clean.minOrNull() ?: 0f
+        val mx = clean.maxOrNull() ?: 1f
         val span = (mx - mn).let { if (it < 0.0001f) 1f else it }
         val w = size.width
         val h = size.height
         val path = Path()
+        var drawing = false
+        var lastValid: Offset? = null
         values.forEachIndexed { i, v ->
+            if (v == null) {
+                drawing = false
+                return@forEachIndexed
+            }
             val x = w * i / (values.size - 1).toFloat()
             val y = h - ((v - mn) / span) * h
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            if (!drawing) {
+                path.moveTo(x, y)
+                drawing = true
+            } else {
+                path.lineTo(x, y)
+            }
+            lastValid = Offset(x, y)
         }
         clipRect(right = w * reveal) {
             drawPath(
@@ -45,7 +58,7 @@ fun Sparkline(
                 color = color,
                 style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
             )
-            drawCircle(color = color, radius = 2.6.dp.toPx(), center = Offset(w, h - ((values.last() - mn) / span) * h))
+            lastValid?.let { drawCircle(color = color, radius = 2.6.dp.toPx(), center = it) }
         }
     }
 }

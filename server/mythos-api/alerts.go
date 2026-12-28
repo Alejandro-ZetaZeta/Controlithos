@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -58,6 +59,7 @@ type AlertEngine struct {
 	latest     map[string]any
 	latestT    float64
 	startedAt  time.Time
+	nowFn      func() time.Time
 	eventsPath string
 	statePath  string
 	subs       map[chan AlertEvent]struct{}
@@ -77,6 +79,7 @@ func NewAlertEngine(cfg Config, push *PushManager) *AlertEngine {
 		cfg:        cfg,
 		push:       push,
 		startedAt:  time.Now(),
+		nowFn:      time.Now,
 		eventsPath: filepath.Join(cfg.StateDir, "alerts.jsonl"),
 		statePath:  filepath.Join(cfg.StateDir, "alerts_state.json"),
 		subs:       map[chan AlertEvent]struct{}{},
@@ -112,6 +115,38 @@ func NewAlertEngine(cfg Config, push *PushManager) *AlertEngine {
 		}
 	}
 	return e
+}
+
+func (e *AlertEngine) UpdateConfig(cfg Config) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	cfg.Listen = e.cfg.Listen
+	cfg.LogDir = e.cfg.LogDir
+	cfg.StateDir = e.cfg.StateDir
+	e.cfg = cfg
+}
+
+func (e *AlertEngine) now() time.Time {
+	if e.nowFn != nil {
+		return e.nowFn()
+	}
+	return time.Now()
+}
+
+func stringListValue(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		return append([]string(nil), v...)
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 func (e *AlertEngine) saveStateLocked() {
@@ -341,6 +376,20 @@ func (e *AlertEngine) conditions(sample map[string]any) map[string]alertConditio
 			}
 		}
 	}
+	if units := stringListValue(sample["systemd_failed_units"]); len(units) > 0 {
+		shown := units
+		if len(shown) > 5 {
+			shown = shown[:5]
+		}
+		msg := fmt.Sprintf("%d unidad(es) systemd fallida(s): %s", len(units), strings.Join(shown, ", "))
+		if len(units) > len(shown) {
+			msg += "…"
+		}
+		out["systemd_failed"] = alertCondition{
+			Key: "systemd_failed", Severity: "warning", Title: "Servicios systemd fallidos",
+			Message: msg, Value: float64(len(units)), Threshold: 0,
+		}
+	}
 	return out
 }
 
@@ -358,7 +407,9 @@ func (e *AlertEngine) ProcessSample(sample map[string]any) {
 	if e.state.Sustain == nil {
 		e.state.Sustain = map[string]int{}
 	}
-	now := time.Now()
+	now := e.now()
+	alertsCfg := e.cfg.Alerts
+	serverID, serverName := e.cfg.ServerID, e.cfg.ServerName
 	ts, _ := sample["ts"].(string)
 	if ts == "" {
 		ts = now.Format(time.RFC3339)
@@ -375,33 +426,44 @@ func (e *AlertEngine) ProcessSample(sample map[string]any) {
 				Title: "Servidor reiniciado", Message: msg,
 			}
 			e.appendEventLocked(ev)
-			notify = append(notify, ev)
+			if !alertsCfg.shouldSilence(now, "info") {
+				notify = append(notify, ev)
+			}
 		}
 		e.state.BootID = bootID
 	}
 	conds := e.conditions(sample)
-	cooldown := float64(e.cfg.Alerts.CooldownMinutes) * 60
+	cooldown := float64(alertsCfg.CooldownMinutes) * 60
 	if cooldown <= 0 {
 		cooldown = 1800
 	}
-	sustained := e.cfg.Alerts.SustainedSamples
+	sustained := alertsCfg.SustainedSamples
 	if sustained < 1 {
 		sustained = 1
 	}
 	for _, key := range sortedConditionKeys(conds) {
 		cond := conds[key]
+		silent := alertsCfg.shouldSilence(now, cond.Severity)
 		if cur, exists := e.state.Active[key]; exists {
 			cur.Value = cond.Value
 			cur.Message = cond.Message
 			cur.Severity = cond.Severity
 			delete(e.state.Sustain, key)
+			if silent {
+				continue
+			}
 			last := e.state.LastNotified[key]
-			if last > 0 && now.Unix()-int64(last) >= int64(cooldown) {
+			firstNotice := cur.LastNotifyT == 0
+			if firstNotice || (last > 0 && now.Unix()-int64(last) >= int64(cooldown)) {
 				e.state.LastNotified[key] = float64(now.Unix())
 				cur.LastNotifyT = float64(now.Unix())
+				title := cond.Title
+				if !firstNotice {
+					title = cond.Title + " (recordatorio)"
+				}
 				ev := AlertEvent{
 					ID: makeEventID(), Ts: ts, Type: "alert", Key: key, Severity: cond.Severity,
-					Title: cond.Title + " (recordatorio)", Message: cond.Message,
+					Title: title, Message: cond.Message,
 					Value: cond.Value, Threshold: cond.Threshold,
 				}
 				e.appendEventLocked(ev)
@@ -424,11 +486,13 @@ func (e *AlertEngine) ProcessSample(sample map[string]any) {
 			Title: cond.Title, Message: cond.Message, Value: cond.Value, Threshold: cond.Threshold,
 		}
 		e.appendEventLocked(ev)
-		last := e.state.LastNotified[key]
-		if now.Unix()-int64(last) >= int64(cooldown) || last == 0 {
-			e.state.LastNotified[key] = float64(now.Unix())
-			al.LastNotifyT = float64(now.Unix())
-			notify = append(notify, ev)
+		if !silent {
+			last := e.state.LastNotified[key]
+			if now.Unix()-int64(last) >= int64(cooldown) || last == 0 {
+				e.state.LastNotified[key] = float64(now.Unix())
+				al.LastNotifyT = float64(now.Unix())
+				notify = append(notify, ev)
+			}
 		}
 	}
 	for key := range e.state.Sustain {
@@ -447,19 +511,21 @@ func (e *AlertEngine) ProcessSample(sample map[string]any) {
 		}
 		cur := e.state.Active[key]
 		delete(e.state.Active, key)
-		if e.cfg.Alerts.NotifyResolve {
+		if alertsCfg.NotifyResolve {
 			ev := AlertEvent{
 				ID: makeEventID(), Ts: ts, Type: "resolved", Key: key, Severity: "info",
 				Title: cur.Title + " (resuelta)", Message: "Condición normalizada: " + cur.Title,
 			}
 			e.appendEventLocked(ev)
-			notify = append(notify, ev)
+			if cur.LastNotifyT > 0 && !alertsCfg.shouldSilence(now, "info") {
+				notify = append(notify, ev)
+			}
 		}
 	}
 	e.saveStateLocked()
 	e.mu.Unlock()
 	for _, ev := range notify {
-		e.push.Broadcast(e.cfg.ServerID, e.cfg.ServerName, ev)
+		e.push.Broadcast(serverID, serverName, ev)
 		e.broadcastEvent(ev)
 	}
 }
@@ -566,11 +632,13 @@ func (e *AlertEngine) MonitorHealth(now time.Time) map[string]any {
 }
 
 func (e *AlertEngine) TickWatchdog(now time.Time) {
-	if !e.cfg.Alerts.Enabled || e.cfg.Alerts.StaleMinutes <= 0 {
+	e.mu.Lock()
+	cfg := e.cfg
+	if !cfg.Alerts.Enabled || cfg.Alerts.StaleMinutes <= 0 {
+		e.mu.Unlock()
 		return
 	}
-	threshold := int64(e.cfg.Alerts.StaleMinutes) * 60
-	e.mu.Lock()
+	threshold := int64(cfg.Alerts.StaleMinutes) * 60
 	last := e.latestT
 	if last <= 0 {
 		last = float64(e.startedAt.Unix())
@@ -580,18 +648,40 @@ func (e *AlertEngine) TickWatchdog(now time.Time) {
 		e.mu.Unlock()
 		return
 	}
-	msg := fmt.Sprintf("Sin muestras del colector desde hace %d min (umbral %d min)", age/60, e.cfg.Alerts.StaleMinutes)
+	msg := fmt.Sprintf("Sin muestras del colector desde hace %d min (umbral %d min)", age/60, cfg.Alerts.StaleMinutes)
+	silent := cfg.Alerts.shouldSilence(now, "critical")
+	serverID, serverName := cfg.ServerID, cfg.ServerName
 	if cur, ok := e.state.Active["stale_data"]; ok {
 		cur.Value = float64(age)
 		cur.Message = msg
+		var send *AlertEvent
+		if !silent && cur.LastNotifyT == 0 {
+			ev := AlertEvent{
+				ID: makeEventID(), Ts: now.Format(time.RFC3339), Type: "alert", Key: "stale_data",
+				Severity: "critical", Title: cur.Title, Message: msg,
+				Value: float64(age), Threshold: float64(threshold),
+			}
+			e.appendEventLocked(ev)
+			cur.LastNotifyT = float64(now.Unix())
+			e.state.LastNotified["stale_data"] = float64(now.Unix())
+			e.saveStateLocked()
+			send = &ev
+		}
 		e.mu.Unlock()
+		if send != nil {
+			e.push.Broadcast(serverID, serverName, *send)
+			e.broadcastEvent(*send)
+		}
 		return
 	}
 	ts := now.Format(time.RFC3339)
 	al := &activeAlert{
 		Key: "stale_data", Severity: "critical", Title: "Monitor sin datos", Message: msg,
 		Value: float64(age), Threshold: float64(threshold),
-		Since: ts, SinceT: float64(now.Unix()), LastNotifyT: float64(now.Unix()),
+		Since: ts, SinceT: float64(now.Unix()),
+	}
+	if !silent {
+		al.LastNotifyT = float64(now.Unix())
 	}
 	e.state.Active["stale_data"] = al
 	ev := AlertEvent{
@@ -599,29 +689,34 @@ func (e *AlertEngine) TickWatchdog(now time.Time) {
 		Title: al.Title, Message: msg, Value: float64(age), Threshold: float64(threshold),
 	}
 	e.appendEventLocked(ev)
-	e.state.LastNotified["stale_data"] = float64(now.Unix())
+	if !silent {
+		e.state.LastNotified["stale_data"] = float64(now.Unix())
+	}
 	e.saveStateLocked()
 	e.mu.Unlock()
-	e.push.Broadcast(e.cfg.ServerID, e.cfg.ServerName, ev)
-	e.broadcastEvent(ev)
+	if !silent {
+		e.push.Broadcast(serverID, serverName, ev)
+		e.broadcastEvent(ev)
+	}
 }
 
 func (e *AlertEngine) maybePeakSummary(now time.Time) {
-	if !e.cfg.Alerts.Enabled || !e.cfg.Alerts.PeakSummary || !e.cfg.PeakEnabled {
+	e.mu.Lock()
+	cfg := e.cfg
+	last := e.state.LastSummaryDate
+	e.mu.Unlock()
+	if !cfg.Alerts.Enabled || !cfg.Alerts.PeakSummary || !cfg.PeakEnabled {
 		return
 	}
 	loc := now.In(time.Local)
-	if loc.Hour()*60+loc.Minute() < e.cfg.PeakEndMin() {
+	if loc.Hour()*60+loc.Minute() < cfg.PeakEndMin() {
 		return
 	}
 	day := loc.Format("2006-01-02")
-	e.mu.Lock()
-	last := e.state.LastSummaryDate
-	e.mu.Unlock()
 	if last == day {
 		return
 	}
-	peaks := buildPeaksWindow(e.cfg.LogDir, day, now, e.cfg.PeakStartMin(), e.cfg.PeakEndMin())
+	peaks := buildPeaksWindow(cfg.LogDir, day, now, cfg.PeakStartMin(), cfg.PeakEndMin())
 	samples := inum(peaks, "samples")
 	if samples == 0 {
 		return
@@ -630,11 +725,11 @@ func (e *AlertEngine) maybePeakSummary(now time.Time) {
 	if v, ok := fnum(peaks, "temp_max_c"); ok {
 		tempPart = fmt.Sprintf("temp máx %.1f °C", v)
 	}
-	peakStart := e.cfg.PeakStart
+	peakStart := cfg.PeakStart
 	if peakStart == "" {
 		peakStart = "02:50"
 	}
-	peakEnd := e.cfg.PeakEnd
+	peakEnd := cfg.PeakEnd
 	if peakEnd == "" {
 		peakEnd = "03:50"
 	}
@@ -654,11 +749,19 @@ func (e *AlertEngine) maybePeakSummary(now time.Time) {
 		Message: msg,
 	}
 	e.mu.Lock()
+	if e.state.LastSummaryDate == day {
+		e.mu.Unlock()
+		return
+	}
 	e.state.LastSummaryDate = day
 	e.appendEventLocked(ev)
 	e.saveStateLocked()
 	e.mu.Unlock()
-	e.push.Broadcast(e.cfg.ServerID, e.cfg.ServerName, ev)
+	if cfg.Alerts.shouldSilence(now, "info") {
+		log.Printf("resumen pico %s silenciado por horas de silencio (%d muestras)", day, samples)
+		return
+	}
+	e.push.Broadcast(cfg.ServerID, cfg.ServerName, ev)
 	e.broadcastEvent(ev)
 	log.Printf("resumen pico %s enviado (%d muestras)", day, samples)
 }

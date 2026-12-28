@@ -11,6 +11,7 @@ import math
 import os
 import re
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -218,6 +219,28 @@ def system_info():
     except Exception:
         pass
     return out
+
+
+def parse_systemctl_failed(output):
+    units = []
+    for line in output.splitlines():
+        parts = line.split()
+        if parts:
+            units.append(parts[0])
+    return sorted(dict.fromkeys(units))
+
+
+def systemd_failed_units():
+    try:
+        res = subprocess.run(
+            ["systemctl", "--failed", "--no-legend", "--plain"],
+            capture_output=True, text=True, timeout=3,
+        )
+    except Exception:
+        return []
+    if res.returncode != 0:
+        return []
+    return parse_systemctl_failed(res.stdout)
 
 
 def rapl_energy():
@@ -696,6 +719,12 @@ class Sampler:
             rec.update(system_info())
         except Exception as exc:
             self.log_error("sistema", exc)
+
+        try:
+            rec["systemd_failed_units"] = systemd_failed_units()
+        except Exception as exc:
+            self.log_error("systemd", exc)
+            rec["systemd_failed_units"] = []
 
         try:
             r = rapl_energy()

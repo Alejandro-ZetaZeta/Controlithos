@@ -85,6 +85,7 @@ data class LiveMetrics(
     val netTxErrors: Double? = null,
     val uptimeS: Double? = null,
     val bootId: String? = null,
+    val systemdFailed: List<String>? = null,
     val topCpu: List<TopProc> = emptyList(),
     val topMem: List<TopMemProc> = emptyList(),
     val isLive: Boolean = true,
@@ -116,6 +117,7 @@ data class HistoryPoint(
     val apiPredict: Int,
     val api4xx: Int,
     val api5xx: Int,
+    val gap: Boolean = false,
 )
 
 data class HistoryData(
@@ -198,6 +200,17 @@ private fun JSONObject.numMap(key: String): Map<String, Double> {
     return out
 }
 
+private fun parseStringList(o: JSONObject, key: String): List<String>? {
+    if (!o.has(key) || o.isNull(key)) return null
+    val arr = o.optJSONArray(key) ?: return null
+    val out = mutableListOf<String>()
+    for (i in 0 until arr.length()) {
+        val s = arr.optString(i, "")
+        if (s.isNotBlank()) out += s
+    }
+    return out
+}
+
 private fun parseTopCpu(o: JSONObject): List<TopProc> {
     val arr = o.optJSONArray("top_cpu") ?: return emptyList()
     val out = mutableListOf<TopProc>()
@@ -274,6 +287,7 @@ fun parseLive(o: JSONObject, fromMonitor: Boolean = false): LiveMetrics {
         netTxErrors = o.dNum("net_tx_errors"),
         uptimeS = o.dNum("uptime_s"),
         bootId = o.str("boot_id").takeIf { it.isNotBlank() },
+        systemdFailed = parseStringList(o, "systemd_failed_units"),
         topCpu = parseTopCpu(o),
         topMem = parseTopMem(o),
         isLive = !fromMonitor,
@@ -377,6 +391,7 @@ fun parseHistory(o: JSONObject): HistoryData {
             apiPredict = p.dInt("api_predict") ?: 0,
             api4xx = p.dInt("api_4xx") ?: 0,
             api5xx = p.dInt("api_5xx") ?: 0,
+            gap = p.optBoolean("gap", false),
         )
     }
     return HistoryData(

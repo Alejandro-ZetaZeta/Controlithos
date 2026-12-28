@@ -6,7 +6,7 @@ Paquete: `com.controlithos.app` · Kotlin + Jetpack Compose · minSdk 28 · targ
 
 - `MainActivity.kt`: arranque, splash, tema global, navegación entre perfiles/ajustes y comprobación de actualizaciones.
 - `ProfileScreens.kt`: lista de servidores y formulario de alta.
-- `DashboardScreen.kt`: dashboard en vivo, red/uptime, sensores, procesos top, alertas, pico con ventana configurable, aviso de monitor sin datos y gráficas (CPU, temperatura, RAM, disco, RAPL, red, swap y errores API).
+- `DashboardScreen.kt`: dashboard en vivo, red/uptime/systemd, sensores, procesos top, alertas (2 últimos eventos), pico con ventana configurable, aviso de monitor sin datos y gráficas (CPU, temperatura, RAM, disco, RAPL, red, swap y errores API) con huecos sin conectar.
 - `ExpandedChart.kt`: visor de gráfica expandida por métrica con rangos, ejes y estadísticas.
 - `SettingsScreen.kt`: temas, actualizaciones, segundo plano y datos.
 - `ProfileStore.kt`: SQLite (`controlithos.db`), cifrado de tokens con AndroidKeyStore, GIFs.

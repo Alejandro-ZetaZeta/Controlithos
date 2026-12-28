@@ -17,7 +17,7 @@ Variables de entorno disponibles (se pueden poner en un drop-in de systemd o exp
 | `CONTROLITHOS_SERVICE_PROCESS` | `backend.app.main:app` | Fragmento del comando del proceso/contenedor del servicio de interés. Cadena vacía para desactivar la integración |
 | `CONTROLITHOS_SERVICE_ENDPOINTS` | lista interna | Rutas de API separadas por comas que se contarán como `predict` (opcional) |
 
-El colector aísla cada métrica: si falla la lectura de disco, red, sensores o energía, la muestra se guarda igualmente con el resto de datos. Además de CPU, RAM, swap, carga, disco, RAPL, sensores y batería (autodetectando `AC/ACAD/ADP1` y `BAT0/BAT1`), registra `net_rx_mbps`/`net_tx_mbps` y errores/drops de red, `uptime_s`, `boot_id`, `filesystems` (espacio por montaje) y `top_cpu`/`top_mem`.
+El colector aísla cada métrica: si falla la lectura de disco, red, sensores o energía, la muestra se guarda igualmente con el resto de datos. Además de CPU, RAM, swap, carga, disco, RAPL, sensores y batería (autodetectando `AC/ACAD/ADP1` y `BAT0/BAT1`), registra `net_rx_mbps`/`net_tx_mbps` y errores/drops de red, `uptime_s`, `boot_id`, `filesystems` (espacio por montaje), `systemd_failed_units` (vía `systemctl --failed`) y `top_cpu`/`top_mem`.
 
 ### Horas pico: guardar o no
 
@@ -79,7 +79,10 @@ Para conectar tu propio servicio:
     "notify_resolve": true,
     "peak_summary": true,
     "sustained_samples": 1,
-    "stale_minutes": 5
+    "stale_minutes": 5,
+    "quiet_start": "23:00",
+    "quiet_end": "08:00",
+    "quiet_allow_critical": true
   }
 }
 ```
@@ -105,9 +108,14 @@ Las alertas se evalúan **en el servidor** por cada muestra nueva. Sobreviven au
 | OOM contenedor | cualquier OOM kill en el intervalo | fijo |
 | API del servicio | cualquier 5xx o ≥ 10 4xx en el intervalo | `api_4xx_max` |
 | Monitor sin datos | sin muestras durante 5 min | `stale_minutes` |
+| Servicios systemd | cualquier unidad en estado failed | fijo |
 | Reinicio | cambia `boot_id` | evento informativo |
 
-Opciones: `enabled`, `cooldown_minutes` (evita repetir notificaciones y también marca el intervalo de recordatorio mientras la alerta sigue activa), `sustained_samples` (cuántas muestras consecutivas debe cumplirse una condición antes de activarla; 1 = inmediata), `notify_resolve` (aviso al normalizarse), `peak_summary` (resumen al terminar la ventana pico) y `stale_minutes` (watchdog de datos; 0 lo desactiva). Los cambios requieren `systemctl restart mythos-api`.
+Opciones: `enabled`, `cooldown_minutes` (evita repetir notificaciones y también marca el intervalo de recordatorio mientras la alerta sigue activa), `sustained_samples` (cuántas muestras consecutivas debe cumplirse una condición antes de activarla; 1 = inmediata), `notify_resolve` (aviso al normalizarse), `peak_summary` (resumen al terminar la ventana pico) y `stale_minutes` (watchdog de datos; 0 lo desactiva).
+
+**Horas de silencio**: `quiet_start` y `quiet_end` (por defecto `23:00`–`08:00`, admiten cruce de medianoche; vacías o iguales las desactivan). Durante la ventana no se envían notificaciones push/SSE de severidad `info` o `warning` (el resumen de pico incluido); los eventos se siguen guardando en el historial y las alertas `critical` siguen notificando si `quiet_allow_critical` es `true`. Si una alerta warning sigue activa al terminar la ventana, se notifica una vez al salir.
+
+**Recarga sin reiniciar**: edita `/etc/mythos-api/config.json` y ejecuta `sudo systemctl reload mythos-api` (o `sudo kill -HUP <pid>`). Se recargan umbrales, horas de silencio, ventana pico, token, nombre y retención. Cambios en `listen`, `log_dir` o `state_dir` siguen requiriendo `systemctl restart mythos-api`; el colector Python mantiene sus variables de entorno hasta reiniciar `mythos-monitor`.
 
 El resumen de pico incluye CPU promedio/máxima, escritura/lectura máxima, uso de disco, RAPL máximo, memoria máxima, red máxima, temperatura máxima y contadores de la API del servicio (predict, 4xx, 5xx, health y scans). Su texto usa la ventana `peak_start`/`peak_end` configurada.
 
@@ -121,7 +129,7 @@ El resumen de pico incluye CPU promedio/máxima, escritura/lectura máxima, uso 
 | `GET /api/v1/info` | Identidad/capacidades del servidor |
 | `GET /api/v1/status` | Última muestra, alertas activas, eventos recientes y salud del monitor |
 | `GET /api/v1/live` | SSE con muestra cada 2 s mientras haya clientes (incluye red, uptime, disco y ventana pico configurada) |
-| `GET /api/v1/history?range=1h\|6h\|24h\|7d\|30d` | Series agregadas (incluye swap, carga, red y errores 4xx/5xx) |
+| `GET /api/v1/history?range=1h\|6h\|24h\|7d\|30d` | Series agregadas con bloques contiguos; los bloques sin datos llevan `gap: true` (incluye swap, carga, red y errores 4xx/5xx) |
 | `GET /api/v1/peaks?date=YYYY-MM-DD` | Resumen de la ventana pico |
 | `GET /api/v1/alerts?limit=50` | Alertas y eventos |
 | `GET /api/v1/alerts/stream` | SSE de alertas en vivo para la app |
@@ -134,5 +142,5 @@ Todas excepto `/health` requieren `Authorization: Bearer <token>`.
 - **Alertas nativas**: `AlertService` mantiene una conexión SSE por perfil en un servicio en primer plano y muestra notificaciones propias de Android. No depende de ntfy ni Firebase. Requiere Tailscale activo, permiso de notificaciones y, recomendablemente, desactivar la optimización de batería para la app.
 - **Actualizaciones**: consulta `https://api.github.com/repos/Alejandro-ZetaZeta/Controlithos/releases/latest`, descarga el APK del release y abre el instalador del sistema.
 - **Temas**: Abismo, Cristal y Aero; se guardan en la tabla `settings` y se aplican al instante.
-- **Historial**: no se almacena localmente; se consulta al servidor. Las gráficas se pueden expandir individualmente desde el dashboard (CPU, temperatura, RAM, disco, RAPL, red, swap y errores de API). También muestra procesos top CPU/memoria de la última muestra del colector.
+- **Historial**: no se almacena localmente; se consulta al servidor. Las gráficas se pueden expandir individualmente desde el dashboard (CPU, temperatura, RAM, disco, RAPL, red, swap y errores de API) y dejan sin conectar los huecos sin muestras. También muestra procesos top CPU/memoria de la última muestra del colector y un resumen de unidades systemd fallidas en la tarjeta Systemd. La tarjeta Alertas muestra como máximo los 2 últimos eventos.
 - **Avisos de conexión**: si un servidor no responde durante 2 minutos, la app muestra una notificación local persistente que se limpia al reconectar.

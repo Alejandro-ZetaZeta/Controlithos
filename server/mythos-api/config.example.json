@@ -28,6 +28,9 @@
     "notify_resolve": true,
     "peak_summary": true,
     "sustained_samples": 1,
-    "stale_minutes": 5
+    "stale_minutes": 5,
+    "quiet_start": "23:00",
+    "quiet_end": "08:00",
+    "quiet_allow_critical": true
   }
 }

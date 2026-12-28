@@ -58,12 +58,15 @@ func serverInfo(cfg Config) map[string]any {
 		"arch": runtime.GOARCH, "cpus": runtime.NumCPU(), "mem_total_mb": memTotal,
 		"api_version": apiVersion, "retention_days": cfg.RetentionDays,
 		"peak_enabled": cfg.PeakEnabled, "peak_start": cfg.PeakStart, "peak_end": cfg.PeakEnd,
-		"timezone": time.Now().Location().String(),
+		"quiet_start": cfg.Alerts.QuietStart, "quiet_end": cfg.Alerts.QuietEnd,
+		"quiet_allow_critical": cfg.Alerts.QuietAllowCritical,
+		"timezone":             time.Now().Location().String(),
 		"capabilities": map[string]bool{
-			"live_sse": true, "history": true, "peaks": true,
+			"live_sse": true, "history": true, "history_gaps": true, "peaks": true,
 			"alerts": true, "push": true, "push_provider": true,
 			"temperature": true, "network": true, "watchdog": true,
-			"multi_filesystem": true, "ssh": false,
+			"multi_filesystem": true, "quiet_hours": true, "systemd": true,
+			"reload": true, "ssh": false,
 		},
 	}
 }
@@ -204,6 +207,12 @@ func NewLiveHub(cfg Config) *LiveHub {
 	return &LiveHub{subs: map[chan []byte]struct{}{}, cfg: cfg}
 }
 
+func (h *LiveHub) UpdateConfig(cfg Config) {
+	h.mu.Lock()
+	h.cfg = cfg
+	h.mu.Unlock()
+}
+
 func (h *LiveHub) Subscribe() (<-chan []byte, func()) {
 	ch := make(chan []byte, 4)
 	h.mu.Lock()
@@ -244,6 +253,12 @@ func (h *LiveHub) run(stop chan struct{}) {
 		case <-stop:
 			return
 		case <-ticker.C:
+			h.mu.Lock()
+			collector.peakEnabled = h.cfg.PeakEnabled
+			collector.peakStartMin = h.cfg.PeakStartMin()
+			collector.peakEndMin = h.cfg.PeakEndMin()
+			collector.mounts = h.cfg.DiskMounts
+			h.mu.Unlock()
 			data := mustJSON(collector.sample())
 			h.mu.Lock()
 			for ch := range h.subs {
@@ -266,6 +281,7 @@ func (h *LiveHub) run(stop chan struct{}) {
 }
 
 type APIServer struct {
+	mu      sync.RWMutex
 	cfg     Config
 	engine  *AlertEngine
 	push    *PushManager
@@ -281,6 +297,30 @@ func NewAPIServer(cfg Config, engine *AlertEngine, push *PushManager) *APIServer
 	}
 }
 
+func (s *APIServer) configSnapshot() Config {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cfg
+}
+
+func (s *APIServer) infoSnapshot() map[string]any {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.info
+}
+
+func (s *APIServer) UpdateConfig(cfg Config) {
+	s.mu.Lock()
+	cfg.Listen = s.cfg.Listen
+	cfg.LogDir = s.cfg.LogDir
+	cfg.StateDir = s.cfg.StateDir
+	s.cfg = cfg
+	s.info = serverInfo(cfg)
+	hub := s.hub
+	s.mu.Unlock()
+	hub.UpdateConfig(cfg)
+}
+
 func (s *APIServer) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tok := ""
@@ -290,7 +330,7 @@ func (s *APIServer) auth(next http.Handler) http.Handler {
 		if tok == "" {
 			tok = strings.TrimSpace(r.Header.Get("X-API-Token"))
 		}
-		if subtle.ConstantTimeCompare([]byte(tok), []byte(s.cfg.Token)) != 1 {
+		if subtle.ConstantTimeCompare([]byte(tok), []byte(s.configSnapshot().Token)) != 1 {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "no autorizado"})
 			return
 		}
@@ -319,7 +359,7 @@ func (s *APIServer) handleInfo(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "método no permitido"})
 		return
 	}
-	writeJSON(w, 200, s.info)
+	writeJSON(w, 200, s.infoSnapshot())
 }
 
 func (s *APIServer) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -329,7 +369,7 @@ func (s *APIServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	writeJSON(w, 200, map[string]any{
-		"server":         s.info,
+		"server":         s.infoSnapshot(),
 		"latest":         s.engine.Latest(),
 		"alerts":         s.engine.ActiveAlerts(),
 		"events":         s.engine.RecentEvents(20),
@@ -349,7 +389,7 @@ func (s *APIServer) handleHistory(w http.ResponseWriter, r *http.Request) {
 	if _, ok := rangeSpecs[rangeKey]; !ok {
 		rangeKey = "24h"
 	}
-	out, err := buildHistory(s.cfg.LogDir, rangeKey, time.Now())
+	out, err := buildHistory(s.configSnapshot().LogDir, rangeKey, time.Now())
 	if err != nil {
 		writeJSON(w, 500, map[string]any{"error": err.Error()})
 		return
@@ -362,7 +402,8 @@ func (s *APIServer) handlePeaks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "método no permitido"})
 		return
 	}
-	writeJSON(w, 200, buildPeaksWindow(s.cfg.LogDir, r.URL.Query().Get("date"), time.Now(), s.cfg.PeakStartMin(), s.cfg.PeakEndMin()))
+	cfg := s.configSnapshot()
+	writeJSON(w, 200, buildPeaksWindow(cfg.LogDir, r.URL.Query().Get("date"), time.Now(), cfg.PeakStartMin(), cfg.PeakEndMin()))
 }
 
 func (s *APIServer) handleAlerts(w http.ResponseWriter, r *http.Request) {
@@ -380,7 +421,7 @@ func (s *APIServer) handleAlerts(w http.ResponseWriter, r *http.Request) {
 		"active":         s.engine.ActiveAlerts(),
 		"events":         s.engine.RecentEvents(limit),
 		"push_endpoints": len(s.push.List()),
-		"thresholds":     s.cfg.Alerts,
+		"thresholds":     s.configSnapshot().Alerts,
 	})
 }
 

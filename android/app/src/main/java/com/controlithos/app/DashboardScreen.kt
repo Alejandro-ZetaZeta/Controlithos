@@ -419,6 +419,17 @@ private fun ResourceGrid(live: LiveMetrics?, status: StatusData?) {
     val health = latest?.apiHealth ?: live?.apiHealth ?: 0
     val api4xx = latest?.api4xx ?: live?.api4xx ?: 0
     val api5xx = latest?.api5xx ?: live?.api5xx ?: 0
+    val systemdFailed = latest?.systemdFailed ?: live?.systemdFailed
+    val systemdValue = when {
+        systemdFailed == null -> "n/d"
+        systemdFailed.isEmpty() -> "OK"
+        else -> "${systemdFailed.size} fallida(s)"
+    }
+    val systemdSub = when {
+        systemdFailed == null -> "systemd --failed"
+        systemdFailed.isEmpty() -> "sin unidades fallidas"
+        else -> systemdFailed.take(2).joinToString(", ")
+    }
     val powerText = when (live?.acOnline) {
         true -> "AC conectado"
         false -> "Con batería"
@@ -454,6 +465,11 @@ private fun ResourceGrid(live: LiveMetrics?, status: StatusData?) {
             "Uptime",
             formatUptime(live?.uptimeS),
             "desde el último arranque",
+        ),
+        Triple(
+            "Systemd",
+            systemdValue,
+            systemdSub,
         ),
         Triple(
             "Contenedor",
@@ -630,7 +646,7 @@ private fun AlertsPanel(alerts: AlertsData?, status: StatusData?) {
             Spacer(Modifier.height(4.dp))
             Text("Últimos eventos", style = MythSmall)
             Spacer(Modifier.height(4.dp))
-            events.take(4).forEach { ev ->
+            events.take(2).forEach { ev ->
                 val col = when (ev.severity) {
                     "critical" -> MythCoral
                     "warning" -> MythAmber
@@ -663,7 +679,7 @@ private fun RangeChip(label: String, selected: Boolean, onClick: () -> Unit) {
 private fun ChartRow(
     label: String,
     detail: String,
-    values: List<Float>,
+    values: List<Float?>,
     color: Color,
     onExpand: (() -> Unit)? = null,
     animationKey: Any? = null,
@@ -718,6 +734,7 @@ private fun HistoryPanel(
         }
         Spacer(Modifier.height(12.dp))
         val pts = history?.points.orEmpty()
+        val dataPts = pts.filter { !it.gap }
         if (error != null) {
             Text("No se pudo cargar el historial: $error", style = MythSmall.copy(color = MythCoral))
             Spacer(Modifier.height(8.dp))
@@ -727,7 +744,7 @@ private fun HistoryPanel(
             ) { Text("Reintentar", style = MythSmall.copy(color = MythCyan)) }
             return@MythPanel
         }
-        if (pts.size < 2) {
+        if (dataPts.size < 2) {
             if (loading) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(
@@ -750,18 +767,18 @@ private fun HistoryPanel(
         val chartKey = "${history?.range}-${pts.size}-${pts.first().t}-${pts.last().t}"
         ChartRow(
             label = "CPU media",
-            detail = "${fmt(pts.last().cpuPct, 1, "%")} ahora · máx ${fmt(pts.maxOf { it.cpuMaxPct }, 1, "%")}",
-            values = pts.map { it.cpuPct.toFloat() },
+            detail = "${fmt(dataPts.last().cpuPct, 1, "%")} ahora · máx ${fmt(dataPts.maxOf { it.cpuMaxPct }, 1, "%")}",
+            values = pts.map { if (it.gap) null else it.cpuPct.toFloat() },
             color = MythCyan,
             onExpand = { onExpand("cpu") },
             animationKey = chartKey,
         )
-        val temps = pts.mapNotNull { it.tempMaxC?.toFloat() }
-        if (temps.size >= 2) {
+        val tempValues = pts.map { if (it.gap) null else it.tempMaxC?.toFloat() }
+        if (tempValues.count { it != null } >= 2) {
             ChartRow(
                 label = "Temperatura máx.",
-                detail = "máx ${fmt(pts.mapNotNull { it.tempMaxC }.maxOrNull(), 1, " °C")}",
-                values = temps,
+                detail = "máx ${fmt(dataPts.mapNotNull { it.tempMaxC }.maxOrNull(), 1, " °C")}",
+                values = tempValues,
                 color = MythAmber,
                 onExpand = { onExpand("temp") },
                 animationKey = chartKey,
@@ -769,83 +786,85 @@ private fun HistoryPanel(
         }
         ChartRow(
             label = "RAM usada",
-            detail = "${fmt(pts.last().memUsedPct, 1, "%")} ahora · máx ${fmt(pts.maxOf { it.memUsedPct }, 1, "%")}",
-            values = pts.map { it.memUsedPct.toFloat() },
+            detail = "${fmt(dataPts.last().memUsedPct, 1, "%")} ahora · máx ${fmt(dataPts.maxOf { it.memUsedPct }, 1, "%")}",
+            values = pts.map { if (it.gap) null else it.memUsedPct.toFloat() },
             color = MythSeafoam,
             onExpand = { onExpand("mem") },
             animationKey = chartKey,
         )
         ChartRow(
             label = "Escritura de disco",
-            detail = "máx ${fmt(pts.maxOf { it.diskWriteMaxMbps }, 2, " MB/s")}",
-            values = pts.map { it.diskWriteMbps.toFloat() },
+            detail = "máx ${fmt(dataPts.maxOf { it.diskWriteMaxMbps }, 2, " MB/s")}",
+            values = pts.map { if (it.gap) null else it.diskWriteMbps.toFloat() },
             color = MythViolet,
             onExpand = { onExpand("write") },
             animationKey = chartKey,
         )
         ChartRow(
             label = "Lectura de disco",
-            detail = "máx ${fmt(pts.maxOf { it.diskReadMbps }, 2, " MB/s")}",
-            values = pts.map { it.diskReadMbps.toFloat() },
+            detail = "máx ${fmt(dataPts.maxOf { it.diskReadMbps }, 2, " MB/s")}",
+            values = pts.map { if (it.gap) null else it.diskReadMbps.toFloat() },
             color = MythViolet,
             onExpand = { onExpand("read") },
             animationKey = chartKey,
         )
         ChartRow(
             label = "Utilización de disco",
-            detail = "máx ${fmt(pts.maxOf { it.diskUtilMaxPct }, 1, "%")}",
-            values = pts.map { it.diskUtilPct.toFloat() },
+            detail = "máx ${fmt(dataPts.maxOf { it.diskUtilMaxPct }, 1, "%")}",
+            values = pts.map { if (it.gap) null else it.diskUtilPct.toFloat() },
             color = MythViolet,
             onExpand = { onExpand("disk_util") },
             animationKey = chartKey,
         )
         ChartRow(
             label = "Potencia RAPL",
-            detail = "máx ${fmt(pts.maxOf { it.raplW }, 2, " W")}",
-            values = pts.map { it.raplW.toFloat() },
+            detail = "máx ${fmt(dataPts.maxOf { it.raplW }, 2, " W")}",
+            values = pts.map { if (it.gap) null else it.raplW.toFloat() },
             color = MythAmber,
             onExpand = { onExpand("rapl") },
             animationKey = chartKey,
         )
         ChartRow(
             label = "Red recibida",
-            detail = "máx ${fmt(pts.maxOf { it.netRxMbps }, 3, " MB/s")}",
-            values = pts.map { it.netRxMbps.toFloat() },
+            detail = "máx ${fmt(dataPts.maxOf { it.netRxMbps }, 3, " MB/s")}",
+            values = pts.map { if (it.gap) null else it.netRxMbps.toFloat() },
             color = MythCyan,
             onExpand = { onExpand("net_rx") },
             animationKey = chartKey,
         )
         ChartRow(
             label = "Red enviada",
-            detail = "máx ${fmt(pts.maxOf { it.netTxMbps }, 3, " MB/s")}",
-            values = pts.map { it.netTxMbps.toFloat() },
+            detail = "máx ${fmt(dataPts.maxOf { it.netTxMbps }, 3, " MB/s")}",
+            values = pts.map { if (it.gap) null else it.netTxMbps.toFloat() },
             color = MythViolet,
             onExpand = { onExpand("net_tx") },
             animationKey = chartKey,
         )
-        if (pts.any { it.swapPct > 0.0 }) {
+        if (dataPts.any { it.swapPct > 0.0 }) {
             ChartRow(
                 label = "Swap",
-                detail = "máx ${fmt(pts.maxOf { it.swapPct }, 1, "%")}",
-                values = pts.map { it.swapPct.toFloat() },
+                detail = "máx ${fmt(dataPts.maxOf { it.swapPct }, 1, "%")}",
+                values = pts.map { if (it.gap) null else it.swapPct.toFloat() },
                 color = MythViolet,
                 onExpand = { onExpand("swap") },
                 animationKey = chartKey,
             )
         }
-        val apiErrors = pts.map { (it.api4xx + it.api5xx).toFloat() }
-        if (apiErrors.any { it > 0f }) {
+        if (dataPts.any { it.api4xx + it.api5xx > 0 }) {
             ChartRow(
                 label = "Errores API servicio",
-                detail = "4xx ${pts.sumOf { it.api4xx }} · 5xx ${pts.sumOf { it.api5xx }}",
-                values = apiErrors,
+                detail = "4xx ${dataPts.sumOf { it.api4xx }} · 5xx ${dataPts.sumOf { it.api5xx }}",
+                values = pts.map { if (it.gap) null else (it.api4xx + it.api5xx).toFloat() },
                 color = MythCoral,
                 onExpand = { onExpand("api_errors") },
                 animationKey = chartKey,
             )
         }
+        val gapCount = pts.count { it.gap }
         Text(
-            "Bloques de ${history?.bucketSeconds ?: 60} s · ${pts.size} puntos · ventana ${history?.range ?: range}",
+            "Bloques de ${history?.bucketSeconds ?: 60} s · ${dataPts.size} con datos" +
+                (if (gapCount > 0) " · $gapCount sin datos" else "") +
+                " · ventana ${history?.range ?: range}",
             style = MythSmall.copy(fontSize = 11.sp),
         )
     }

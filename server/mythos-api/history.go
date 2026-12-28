@@ -21,7 +21,7 @@ type rangeSpec struct {
 }
 
 var rangeSpecs = map[string]rangeSpec{
-	"1h":  {dur: time.Hour, bucket: 30},
+	"1h":  {dur: time.Hour, bucket: 60},
 	"6h":  {dur: 6 * time.Hour, bucket: 60},
 	"24h": {dur: 24 * time.Hour, bucket: 240},
 	"7d":  {dur: 7 * 24 * time.Hour, bucket: 1800},
@@ -453,6 +453,7 @@ func (b *bucketAgg) add(rec map[string]any) {
 }
 
 func (b *bucketAgg) output() map[string]any {
+	// Los buckets con datos llevan gap=false implícito; los huecos se emiten en buildHistory con gap=true.
 	div := func(sum float64, n int) float64 {
 		if n == 0 {
 			return 0
@@ -529,14 +530,16 @@ func buildHistory(logDir, rangeKey string, now time.Time) (map[string]any, error
 			b.addHist(hr)
 		}
 	}
-	keys := make([]int64, 0, len(buckets))
-	for k := range buckets {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
-	points := make([]map[string]any, 0, len(keys))
-	for _, k := range keys {
-		points = append(points, buckets[k].output())
+	bucketDur := float64(spec.bucket)
+	first := int64(math.Floor(from/bucketDur)) * spec.bucket
+	last := int64(math.Floor(to/bucketDur)) * spec.bucket
+	points := make([]map[string]any, 0, int((last-first)/spec.bucket)+1)
+	for bs := first; bs <= last; bs += spec.bucket {
+		if b, ok := buckets[bs]; ok {
+			points = append(points, b.output())
+		} else {
+			points = append(points, map[string]any{"t": float64(bs), "n": 0, "gap": true})
+		}
 	}
 	return map[string]any{
 		"range": rangeKey, "from": from, "to": to,

@@ -70,13 +70,33 @@ func main() {
 	}()
 
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	select {
-	case err := <-errCh:
-		cancel()
-		log.Fatalf("servidor: %v", err)
-	case s := <-sig:
-		log.Printf("señal %s, cerrando", s)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	running := true
+	for running {
+		select {
+		case err := <-errCh:
+			cancel()
+			log.Fatalf("servidor: %v", err)
+		case s := <-sig:
+			if s == syscall.SIGHUP {
+				newCfg, err := loadConfig(*configPath)
+				if err != nil {
+					log.Printf("recarga de configuración fallida: %v", err)
+					continue
+				}
+				if newCfg.Listen != cfg.Listen || newCfg.LogDir != cfg.LogDir || newCfg.StateDir != cfg.StateDir {
+					log.Printf("recarga: listen/log_dir/state_dir requieren reinicio; se conservan los actuales")
+					newCfg.Listen, newCfg.LogDir, newCfg.StateDir = cfg.Listen, cfg.LogDir, cfg.StateDir
+				}
+				engine.UpdateConfig(newCfg)
+				api.UpdateConfig(newCfg)
+				cfg = newCfg
+				log.Printf("configuración recargada desde %s", *configPath)
+				continue
+			}
+			log.Printf("señal %s, cerrando", s)
+			running = false
+		}
 	}
 	cancel()
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)

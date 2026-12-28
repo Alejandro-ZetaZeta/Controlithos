@@ -124,6 +124,15 @@ class PowerAndPeakTests(unittest.TestCase):
         self.assertEqual(out["batt_capacity"], 17)
         self.assertEqual(out["batt_status"], "Discharging")
 
+    def test_systemctl_failed_parser(self):
+        out = (
+            "foo.service loaded failed failed Foo service\n"
+            "bar.mount loaded failed failed Bar mount\n"
+            "foo.service loaded failed failed Foo service\n"
+        )
+        self.assertEqual(mm.parse_systemctl_failed(out), ["bar.mount", "foo.service"])
+        self.assertEqual(mm.parse_systemctl_failed(""), [])
+
     def test_peak_window_wrap_and_disabled(self):
         with mock.patch.object(mm, "PEAK_ENABLED", True), \
                 mock.patch.object(mm, "PEAK_START", (23, 0)), \
@@ -152,11 +161,13 @@ class SampleIsolationTests(unittest.TestCase):
                 mock.patch.object(mm, "rapl_energy", return_value=None), \
                 mock.patch.object(mm, "power_state", return_value={"ac_online": True, "batt_status": None, "batt_capacity": None}), \
                 mock.patch.object(mm, "hwmon_sensors", return_value=({"chip:t": 40.0}, {})), \
-                mock.patch.object(mm, "system_info", return_value={"uptime_s": 10.0, "boot_id": "abc"}):
+                mock.patch.object(mm, "system_info", return_value={"uptime_s": 10.0, "boot_id": "abc"}), \
+                mock.patch.object(mm, "systemd_failed_units", return_value=["bad.service"]):
             rec = s.sample(1_700_000_000.0)
         self.assertIn("cpu_pct", rec)
         self.assertEqual(rec["disk_used_pct"], 40.0)
         self.assertEqual(rec["temps_c"], {"chip:t": 40.0})
+        self.assertEqual(rec["systemd_failed_units"], ["bad.service"])
         self.assertEqual(rec["boot_id"], "abc")
         self.assertEqual(rec["disk_device"], "nvme0n1")
         self.assertNotIn("mem_total_mb", rec)

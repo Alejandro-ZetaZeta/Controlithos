@@ -58,78 +58,80 @@ private data class ExpandedSeries(
     val title: String,
     val unit: String,
     val color: Color,
-    val points: List<Pair<Long, Float>>,
+    val points: List<Pair<Long, Float?>>,
 )
 
 @Composable
 private fun seriesFor(metric: String, history: HistoryData?): ExpandedSeries {
     val pts = history?.points.orEmpty()
+    fun series(selector: (HistoryPoint) -> Float?): List<Pair<Long, Float?>> =
+        pts.map { p -> p.t to (if (p.gap) null else selector(p)) }
     return when (metric) {
         "temp" -> ExpandedSeries(
             title = "Temperatura máxima",
             unit = "°C",
             color = MythAmber,
-            points = pts.mapNotNull { p -> p.tempMaxC?.let { p.t to it.toFloat() } },
+            points = series { it.tempMaxC?.toFloat() },
         )
         "mem" -> ExpandedSeries(
             title = "RAM usada",
             unit = "%",
             color = MythSeafoam,
-            points = pts.map { it.t to it.memUsedPct.toFloat() },
+            points = series { it.memUsedPct.toFloat() },
         )
         "swap" -> ExpandedSeries(
             title = "Swap",
             unit = "%",
             color = MythViolet,
-            points = pts.map { it.t to it.swapPct.toFloat() },
+            points = series { it.swapPct.toFloat() },
         )
         "read" -> ExpandedSeries(
             title = "Lectura de disco",
             unit = "MB/s",
             color = MythViolet,
-            points = pts.map { it.t to it.diskReadMbps.toFloat() },
+            points = series { it.diskReadMbps.toFloat() },
         )
         "disk_util" -> ExpandedSeries(
             title = "Utilización de disco",
             unit = "%",
             color = MythViolet,
-            points = pts.map { it.t to it.diskUtilPct.toFloat() },
+            points = series { it.diskUtilPct.toFloat() },
         )
         "rapl" -> ExpandedSeries(
             title = "Potencia RAPL",
             unit = "W",
             color = MythAmber,
-            points = pts.map { it.t to it.raplW.toFloat() },
+            points = series { it.raplW.toFloat() },
         )
         "net_rx" -> ExpandedSeries(
             title = "Red recibida",
             unit = "MB/s",
             color = MythCyan,
-            points = pts.map { it.t to it.netRxMbps.toFloat() },
+            points = series { it.netRxMbps.toFloat() },
         )
         "net_tx" -> ExpandedSeries(
             title = "Red enviada",
             unit = "MB/s",
             color = MythViolet,
-            points = pts.map { it.t to it.netTxMbps.toFloat() },
+            points = series { it.netTxMbps.toFloat() },
         )
         "api_errors" -> ExpandedSeries(
             title = "Errores API servicio",
             unit = "req",
             color = MythCoral,
-            points = pts.map { it.t to (it.api4xx + it.api5xx).toFloat() },
+            points = series { (it.api4xx + it.api5xx).toFloat() },
         )
         "write" -> ExpandedSeries(
             title = "Escritura de disco",
             unit = "MB/s",
             color = MythViolet,
-            points = pts.map { it.t to it.diskWriteMbps.toFloat() },
+            points = series { it.diskWriteMbps.toFloat() },
         )
         else -> ExpandedSeries(
             title = "CPU media",
             unit = "%",
             color = MythCyan,
-            points = pts.map { it.t to it.cpuPct.toFloat() },
+            points = series { it.cpuPct.toFloat() },
         )
     }
 }
@@ -211,11 +213,11 @@ fun ExpandedChartDialog(
                                 Text("Consultando historial…", style = MythSmall)
                             }
                         }
-                        series.points.size < 2 -> {
+                        series.points.mapNotNull { it.second }.count { it.isFinite() } < 2 -> {
                             Text("Sin datos suficientes para este rango.", style = MythSmall)
                         }
                         else -> {
-                            val values = series.points.map { it.second }.filter { it.isFinite() }
+                            val values = series.points.mapNotNull { it.second }.filter { it.isFinite() }
                             val minV = values.minOrNull() ?: 0f
                             val maxV = values.maxOrNull() ?: 0f
                             val avgV = values.average().toFloat()
@@ -269,39 +271,63 @@ fun ExpandedChartDialog(
                                     val pts = series.points
                                     fun xAt(idx: Int): Float = if (pts.size <= 1) 0f else w * idx / (pts.size - 1).toFloat()
                                     fun yAt(v: Float): Float = h - ((v - low) / rangeSpan).coerceIn(0f, 1f) * h
-                                    val line = Path()
+                                    val segments = mutableListOf<List<Pair<Int, Float>>>()
+                                    var current = mutableListOf<Pair<Int, Float>>()
                                     pts.forEachIndexed { i, (_, v) ->
-                                        val x = xAt(i)
-                                        val y = yAt(v)
-                                        if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)
+                                        if (v == null) {
+                                            if (current.isNotEmpty()) {
+                                                segments.add(current)
+                                                current = mutableListOf()
+                                            }
+                                        } else {
+                                            current.add(i to v)
+                                        }
                                     }
-                                    val fill = Path().apply {
-                                        addPath(line)
-                                        lineTo(w, h)
-                                        lineTo(0f, h)
-                                        close()
-                                    }
+                                    if (current.isNotEmpty()) segments.add(current)
                                     clipRect(
                                         left = 0f,
                                         top = 0f,
                                         right = w * chartReveal.value.coerceIn(0f, 1f),
                                         bottom = h,
                                     ) {
-                                        drawPath(
-                                            fill,
-                                            Brush.verticalGradient(
-                                                listOf(series.color.copy(alpha = 0.34f), series.color.copy(alpha = 0.02f)),
-                                            ),
-                                        )
-                                        drawPath(
-                                            line,
-                                            series.color,
-                                            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                                        )
-                                        val lastX = xAt(pts.lastIndex)
-                                        val lastY = yAt(pts.last().second)
-                                        drawCircle(series.color, radius = 4.dp.toPx(), center = Offset(lastX, lastY))
-                                        drawCircle(Color.White.copy(alpha = 0.85f), radius = 1.8.dp.toPx(), center = Offset(lastX, lastY))
+                                        segments.forEach { seg ->
+                                            if (seg.size >= 2) {
+                                                val line = Path()
+                                                seg.forEachIndexed { idx, (i, v) ->
+                                                    val x = xAt(i)
+                                                    val y = yAt(v)
+                                                    if (idx == 0) line.moveTo(x, y) else line.lineTo(x, y)
+                                                }
+                                                val fill = Path().apply {
+                                                    addPath(line)
+                                                    lineTo(xAt(seg.last().first), h)
+                                                    lineTo(xAt(seg.first().first), h)
+                                                    close()
+                                                }
+                                                drawPath(
+                                                    fill,
+                                                    Brush.verticalGradient(
+                                                        listOf(series.color.copy(alpha = 0.34f), series.color.copy(alpha = 0.02f)),
+                                                    ),
+                                                )
+                                                drawPath(
+                                                    line,
+                                                    series.color,
+                                                    style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                                                )
+                                            } else {
+                                                val (i, v) = seg.first()
+                                                drawCircle(series.color, radius = 2.6.dp.toPx(), center = Offset(xAt(i), yAt(v)))
+                                            }
+                                        }
+                                        val lastIdx = pts.indexOfLast { it.second != null }
+                                        if (lastIdx >= 0) {
+                                            val lastV = pts[lastIdx].second ?: 0f
+                                            val lastX = xAt(lastIdx)
+                                            val lastY = yAt(lastV)
+                                            drawCircle(series.color, radius = 4.dp.toPx(), center = Offset(lastX, lastY))
+                                            drawCircle(Color.White.copy(alpha = 0.85f), radius = 1.8.dp.toPx(), center = Offset(lastX, lastY))
+                                        }
                                     }
                                 }
                             }
@@ -325,9 +351,13 @@ fun ExpandedChartDialog(
                                 Text(startLabel, style = MythDataSmall.copy(color = MythMuted, fontSize = 9.sp))
                                 Text(endLabel, style = MythDataSmall.copy(color = MythMuted, fontSize = 9.sp))
                             }
+                            val dataCount = series.points.count { it.second != null }
+                            val gapCount = series.points.count { it.second == null }
                             Spacer(Modifier.height(10.dp))
                             Text(
-                                "${series.points.size} puntos · bloques de ${history?.bucketSeconds ?: 0} s · ventana ${history?.range ?: range}" +
+                                "$dataCount con datos" +
+                                    (if (gapCount > 0) " · $gapCount sin datos" else "") +
+                                    " · bloques de ${history?.bucketSeconds ?: 0} s · ventana ${history?.range ?: range}" +
                                     if (loading) " · actualizando…" else "",
                                 style = MythSmall.copy(fontSize = 11.sp),
                             )
@@ -341,7 +371,7 @@ fun ExpandedChartDialog(
                     Text(
                         "Cada punto resume el intervalo indicado. En rangos largos se promedian bloques; " +
                             "los picos máximos del intervalo se conservan en el historial del servidor. " +
-                            "La línea y el área muestran la evolución de ${series.title.lowercase()}.",
+                            "Los huecos sin muestras se dejan sin línea para no falsear la tendencia de ${series.title.lowercase()}.",
                         style = MythSmall,
                     )
                 }

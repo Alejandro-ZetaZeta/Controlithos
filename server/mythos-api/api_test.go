@@ -27,11 +27,27 @@ func TestHistoryAndPeaks(t *testing.T) {
 		t.Fatal(err)
 	}
 	pts, _ := hist["points"].([]map[string]any)
-	if len(pts) != 1 {
-		t.Fatalf("puntos=%d, quiero 1", len(pts))
+	if len(pts) < 2 {
+		t.Fatalf("puntos=%d, quiero varios con huecos", len(pts))
 	}
-	if pts[0]["cpu_pct"].(float64) != 2.5 {
-		t.Fatalf("cpu=%v", pts[0]["cpu_pct"])
+	var dataPt map[string]any
+	gaps := 0
+	for _, p := range pts {
+		if n := inum(p, "n"); n > 0 {
+			dataPt = p
+		}
+		if g, _ := p["gap"].(bool); g {
+			gaps++
+			if inum(p, "n") != 0 {
+				t.Fatalf("punto gap con n>0: %+v", p)
+			}
+		}
+	}
+	if dataPt == nil || dataPt["cpu_pct"].(float64) != 2.5 {
+		t.Fatalf("no se encontró el punto con datos: %+v", dataPt)
+	}
+	if gaps == 0 {
+		t.Fatalf("se esperaban huecos en el rango de 1h")
 	}
 	peaks := buildPeaks(dir, "2026-12-25", now)
 	if inum(peaks, "samples") != 1 {
@@ -115,6 +131,8 @@ func newTestEngine(t *testing.T) (*AlertEngine, Config) {
 	cfg.StateDir = dir
 	cfg.LogDir = dir
 	cfg.Token = "x"
+	cfg.Alerts.QuietStart = ""
+	cfg.Alerts.QuietEnd = ""
 	push, err := NewPushManager(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -366,17 +384,24 @@ func TestHistoryNewMetrics(t *testing.T) {
 		t.Fatal(err)
 	}
 	pts := hist["points"].([]map[string]any)
-	if len(pts) != 1 {
-		t.Fatalf("puntos=%d", len(pts))
+	var dataPt map[string]any
+	for _, p := range pts {
+		if inum(p, "n") > 0 {
+			dataPt = p
+			break
+		}
 	}
-	if fnumOr(pts[0], "swap_pct", 0) != 35 || fnumOr(pts[0], "load1", 0) != 1.5 {
-		t.Fatalf("swap/load no agregados: %+v", pts[0])
+	if dataPt == nil {
+		t.Fatalf("sin punto con datos en %d puntos", len(pts))
 	}
-	if fnumOr(pts[0], "net_rx_max_mbps", 0) != 1.25 || fnumOr(pts[0], "net_tx_max_mbps", 0) != 0.5 {
-		t.Fatalf("red no agregada: %+v", pts[0])
+	if fnumOr(dataPt, "swap_pct", 0) != 35 || fnumOr(dataPt, "load1", 0) != 1.5 {
+		t.Fatalf("swap/load no agregados: %+v", dataPt)
 	}
-	if inum(pts[0], "api_4xx") != 2 {
-		t.Fatalf("api_4xx=%v", pts[0]["api_4xx"])
+	if fnumOr(dataPt, "net_rx_max_mbps", 0) != 1.25 || fnumOr(dataPt, "net_tx_max_mbps", 0) != 0.5 {
+		t.Fatalf("red no agregada: %+v", dataPt)
+	}
+	if inum(dataPt, "api_4xx") != 2 {
+		t.Fatalf("api_4xx=%v", dataPt["api_4xx"])
 	}
 	peaks := buildPeaks(dir, "2026-12-25", now)
 	if inum(peaks, "samples") != 1 || inum(peaks, "api_4xx") != 1 || fnumOr(peaks, "swap_pct_max", 0) != 40 {
@@ -403,6 +428,9 @@ func TestConfigDefaultsForLegacyJSON(t *testing.T) {
 	}
 	if len(cfg.DiskMounts) != 1 || cfg.DiskMounts[0] != "/" {
 		t.Fatalf("disk_mounts default=%v", cfg.DiskMounts)
+	}
+	if cfg.Alerts.QuietStart != "23:00" || cfg.Alerts.QuietEnd != "08:00" || !cfg.Alerts.QuietAllowCritical {
+		t.Fatalf("quiet defaults=%+v", cfg.Alerts)
 	}
 }
 
@@ -458,6 +486,229 @@ func TestStatusHandlerIncludesMonitor(t *testing.T) {
 	}
 	if _, ok := mon["age_seconds"]; !ok {
 		t.Fatalf("falta age_seconds: %v", mon)
+	}
+}
+
+func TestHistoryGapsContiguous(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 25, 12, 0, 30, 0, time.Local)
+	var lines []string
+	// 1h/60s = 60-61 buckets. Muestras en 2 buckets consecutivos y una separada.
+	for _, offset := range []int{600, 540, 0} {
+		ts := now.Add(-time.Duration(offset) * time.Second)
+		lines = append(lines, `{"ts":"`+ts.Format(time.RFC3339)+`","t":`+strconv.FormatInt(ts.Unix(), 10)+
+			`,"mode":"idle","cpu_pct":1.0,"mem_used_mb":100,"mem_used_pct":10,"disk_free_gb":50,"disk_used_pct":10}`)
+	}
+	path := filepath.Join(dir, "metrics-2026-12-25.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hist, err := buildHistory(dir, "1h", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pts := hist["points"].([]map[string]any)
+	if len(pts) != 60 && len(pts) != 61 {
+		t.Fatalf("puntos=%d", len(pts))
+	}
+	gapSeen := false
+	for i, p := range pts {
+		if i > 0 {
+			prev := pts[i-1]["t"].(float64)
+			cur := p["t"].(float64)
+			if cur-prev != 60 {
+				t.Fatalf("hueco temporal entre %v y %v", prev, cur)
+			}
+		}
+		if g, _ := p["gap"].(bool); g {
+			gapSeen = true
+			if _, hasCPU := p["cpu_pct"]; hasCPU {
+				t.Fatalf("punto gap no debería traer métricas: %+v", p)
+			}
+		}
+	}
+	if !gapSeen {
+		t.Fatal("debían aparecer puntos gap")
+	}
+}
+
+func TestQuietHours(t *testing.T) {
+	cfg := defaultConfig().Alerts
+	tLate := time.Date(2026, 12, 25, 23, 30, 0, 0, time.Local)
+	tMorning := time.Date(2026, 12, 26, 7, 30, 0, 0, time.Local)
+	tEdge := time.Date(2026, 12, 26, 8, 0, 0, 0, time.Local)
+	tNoon := time.Date(2026, 12, 26, 12, 0, 0, 0, time.Local)
+	if !cfg.shouldSilence(tLate, "warning") || !cfg.shouldSilence(tLate, "info") ||
+		!cfg.shouldSilence(tMorning, "warning") {
+		t.Fatal("warning/info deberían silenciarse de noche")
+	}
+	if cfg.shouldSilence(tLate, "critical") {
+		t.Fatal("critical debería permitirse por defecto")
+	}
+	if cfg.shouldSilence(tEdge, "warning") || cfg.shouldSilence(tNoon, "warning") {
+		t.Fatal("fuera de la ventana no debe silenciar")
+	}
+	disabled := cfg
+	disabled.QuietStart, disabled.QuietEnd = "", ""
+	if disabled.shouldSilence(tLate, "warning") {
+		t.Fatal("quiet hours vacías deben estar desactivadas")
+	}
+	strict := cfg
+	strict.QuietAllowCritical = false
+	if !strict.shouldSilence(tLate, "critical") {
+		t.Fatal("quiet_allow_critical=false debe silenciar critical")
+	}
+	// Ventana que cruza medianoche por el otro lado (ej. 22:00-01:00)
+	wrap := cfg
+	wrap.QuietStart, wrap.QuietEnd = "22:00", "01:00"
+	if !wrap.shouldSilence(time.Date(2026, 12, 26, 0, 30, 0, 0, time.Local), "warning") ||
+		wrap.shouldSilence(time.Date(2026, 12, 26, 1, 0, 0, 0, time.Local), "warning") {
+		t.Fatal("ventana nocturna con cruce de medianoche incorrecta")
+	}
+}
+
+func TestQuietHoursSuppressAndDeferNotification(t *testing.T) {
+	e, _ := newTestEngine(t)
+	e.cfg.Alerts.QuietStart = "23:00"
+	e.cfg.Alerts.QuietEnd = "07:00"
+	late := time.Date(2026, 12, 25, 23, 30, 0, 0, time.Local)
+	e.nowFn = func() time.Time { return late }
+	ch, cancel := e.SubscribeEvents()
+	defer cancel()
+	warning := map[string]any{
+		"ts": late.Format(time.RFC3339), "t": float64(late.Unix()),
+		"cpu_pct": 10.0, "mem_used_pct": 95.0, "disk_free_gb": 90.0, "disk_used_pct": 10.0,
+	}
+	e.ProcessSample(warning)
+	if !activeKeys(e)["memory"] {
+		t.Fatal("la alerta warning debe quedar activa aunque se silencie la notificación")
+	}
+	if len(ch) != 0 {
+		t.Fatal("no debería emitirse notificación SSE en horas de silencio")
+	}
+	// El evento queda registrado en el historial
+	foundLogged := false
+	for _, ev := range e.RecentEvents(10) {
+		if ev.Key == "memory" && ev.Type == "alert" {
+			foundLogged = true
+		}
+	}
+	if !foundLogged {
+		t.Fatal("el evento silenciado debe quedar en el historial")
+	}
+	// Crítico sí notifica de noche
+	critical := map[string]any{
+		"ts": late.Add(time.Minute).Format(time.RFC3339), "t": float64(late.Add(time.Minute).Unix()),
+		"cpu_pct": 96.0, "mem_used_pct": 95.0, "disk_free_gb": 90.0, "disk_used_pct": 10.0,
+	}
+	e.nowFn = func() time.Time { return late.Add(time.Minute) }
+	e.ProcessSample(critical)
+	if len(ch) == 0 {
+		t.Fatal("una alerta crítica debe notificarse durante horas de silencio")
+	}
+	<-ch
+	// Al terminar las horas de silencio, la alerta warning activa se notifica una vez
+	morning := time.Date(2026, 12, 26, 7, 1, 0, 0, time.Local)
+	e.nowFn = func() time.Time { return morning }
+	e.ProcessSample(map[string]any{
+		"ts": morning.Format(time.RFC3339), "t": float64(morning.Unix()),
+		"cpu_pct": 10.0, "mem_used_pct": 95.0, "disk_free_gb": 90.0, "disk_used_pct": 10.0,
+	})
+	gotMemory := false
+	for len(ch) > 0 {
+		ev := <-ch
+		if ev.Key == "memory" && ev.Title == "Memoria alta" {
+			gotMemory = true
+		}
+	}
+	if !gotMemory {
+		t.Fatal("la alerta activa debe notificarse al salir de horas de silencio")
+	}
+}
+
+func TestSystemdFailedAlert(t *testing.T) {
+	e, _ := newTestEngine(t)
+	sample := map[string]any{
+		"ts": "2026-12-25T12:00:00-05:00", "t": float64(time.Now().Unix()),
+		"cpu_pct": 10.0, "mem_used_pct": 20.0, "disk_free_gb": 90.0, "disk_used_pct": 10.0,
+		"systemd_failed_units": []any{"foo.service", "bar.timer"},
+	}
+	e.ProcessSample(sample)
+	keys := activeKeys(e)
+	if !keys["systemd_failed"] {
+		t.Fatalf("falta alerta systemd_failed: %v", keys)
+	}
+	sample["systemd_failed_units"] = []any{}
+	sample["t"] = float64(time.Now().Unix() + 60)
+	e.ProcessSample(sample)
+	if activeKeys(e)["systemd_failed"] {
+		t.Fatal("systemd_failed debe resolverse sin unidades fallidas")
+	}
+}
+
+func TestUpdateConfigAndReloadEndpointAuth(t *testing.T) {
+	e, cfg := newTestEngine(t)
+	newCfg := cfg
+	newCfg.Alerts.CPUHighPct = 50
+	newCfg.Alerts.QuietStart = "22:00"
+	newCfg.ServerName = "Nuevo"
+	newCfg.Token = "new-token"
+	newCfg.RetentionDays = 60
+	newCfg.PeakStart = "03:00"
+	newCfg.Listen = "0.0.0.0:9999"
+	e.UpdateConfig(newCfg)
+	if e.cfg.Alerts.CPUHighPct != 50 || e.cfg.Alerts.QuietStart != "22:00" {
+		t.Fatalf("engine no recargó alertas: %+v", e.cfg.Alerts)
+	}
+	if e.cfg.Listen != cfg.Listen || e.cfg.LogDir != cfg.LogDir || e.cfg.StateDir != cfg.StateDir {
+		t.Fatalf("engine no debe cambiar listen/log_dir/state_dir: %+v", e.cfg)
+	}
+	e.cfg.Alerts.QuietStart = ""
+	e.cfg.Alerts.QuietEnd = ""
+	e.nowFn = func() time.Time { return time.Date(2026, 12, 25, 12, 0, 0, 0, time.Local) }
+	e.ProcessSample(map[string]any{
+		"ts": "2026-12-25T12:00:00-05:00", "t": float64(e.nowFn().Unix()),
+		"cpu_pct": 60.0, "mem_used_pct": 20.0, "disk_free_gb": 90.0, "disk_used_pct": 10.0,
+	})
+	if !activeKeys(e)["cpu"] {
+		t.Fatal("el nuevo umbral cpu_high_pct=50 no se aplicó")
+	}
+
+	api := NewAPIServer(cfg, e, e.push)
+	oldReq := httptest.NewRequest("GET", "/api/v1/info", nil)
+	oldReq.Header.Set("Authorization", "Bearer x")
+	oldRR := httptest.NewRecorder()
+	api.Handler().ServeHTTP(oldRR, oldReq)
+	if oldRR.Code != 200 {
+		t.Fatalf("token viejo debería funcionar antes de recargar: %d", oldRR.Code)
+	}
+	api.UpdateConfig(newCfg)
+	newReq := httptest.NewRequest("GET", "/api/v1/info", nil)
+	newReq.Header.Set("Authorization", "Bearer new-token")
+	newRR := httptest.NewRecorder()
+	api.Handler().ServeHTTP(newRR, newReq)
+	if newRR.Code != 200 {
+		t.Fatalf("token nuevo debería funcionar tras recargar: %d body=%s", newRR.Code, newRR.Body.String())
+	}
+	var info map[string]any
+	if err := json.Unmarshal(newRR.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	if info["retention_days"].(float64) != 60 || info["peak_start"] != "03:00" || info["name"] != "Nuevo" {
+		t.Fatalf("info no actualizada tras recarga: %+v", info)
+	}
+	if info["quiet_start"] != "22:00" {
+		t.Fatalf("quiet_start no actualizado: %+v", info)
+	}
+	oldReq2 := httptest.NewRequest("GET", "/api/v1/info", nil)
+	oldReq2.Header.Set("Authorization", "Bearer x")
+	oldRR2 := httptest.NewRecorder()
+	api.Handler().ServeHTTP(oldRR2, oldReq2)
+	if oldRR2.Code != 401 {
+		t.Fatalf("token viejo debería quedar rechazado: %d", oldRR2.Code)
+	}
+	if api.configSnapshot().Listen != cfg.Listen || api.configSnapshot().LogDir != cfg.LogDir {
+		t.Fatalf("no debe cambiar listen/log_dir en recarga: %+v", api.configSnapshot())
 	}
 }
 

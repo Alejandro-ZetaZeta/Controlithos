@@ -76,7 +76,7 @@ sudo chown root:root /etc/mythos-api/config.json
 sudo chmod 600 /etc/mythos-api/config.json
 ```
 
-Edita `server_name`, `server_id` y los umbrales/ventana pico si lo necesitas (ver [CONFIGURACION.md](CONFIGURACION.md)). Instala y activa la unidad:
+Edita `server_name`, `server_id` y los umbrales/ventana pico si lo necesitas (ver [CONFIGURACION.md](CONFIGURACION.md)). Tras cambios en `config.json` puedes aplicar umbrales, horas de silencio, ventana pico y token con `sudo systemctl reload mythos-api` (la unidad incluye `ExecReload`); `listen`, `log_dir` y `state_dir` requieren reinicio. Instala y activa la unidad:
 
 ```bash
 sudo install -m 0644 /opt/controlithos/tools/mythos-api.service /etc/systemd/system/mythos-api.service

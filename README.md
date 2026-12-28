@@ -97,11 +97,34 @@ Las capturas se tomaron con datos de demostración desde el emulador de Android.
 
 ## Publicar una release (tags)
 
-El workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) se dispara al subir un tag `v*`:
+El workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) se dispara al subir cambios a `main` o un tag `v*`.
 
-1. Valida que el tag coincida con `versionName` en `android/app/build.gradle.kts`.
-2. Firma el APK release con el keystore guardado en secretos de GitHub.
-3. Verifica la firma y crea el GitHub Release con el APK adjunto.
+### Cambios pequeños / hotfix (tercer dígito): automático
+
+Al hacer push a `main` con cambios dentro de `android/`:
+
+1. Detecta que `versionName` coincide con el último tag `vX.Y.Z` y que hay cambios Android desde ese tag.
+2. Sube el tercer dígito y `versionCode` en `android/app/build.gradle.kts`, hace commit como `github-actions[bot]` y crea el tag `vX.Y.(Z+1)`.
+3. En el mismo run valida el tag contra `versionName`, firma el APK release con el keystore de GitHub, verifica la firma y publica el GitHub Release con el APK adjunto.
+
+No edites `versionName`/`versionCode` a mano para un parche; el workflow lo hace solo. Los cambios solo del servidor, docs o README no disparan release.
+
+### Dígito medio o mayor: manual
+
+Para un cambio de versión `X.Y.0` / `X.0.0` hay que hacer el bump y el tag a mano (el workflow no autoincrementa si `versionName` no coincide con el último tag):
+
+1. Edita `versionName` (por ejemplo `"0.7.0"`) y `versionCode` en `android/app/build.gradle.kts`.
+2. Haz commit y push a `main`.
+3. Crea y pushea el tag manualmente:
+
+```bash
+git tag v0.7.0
+git push origin v0.7.0
+```
+
+El push del tag dispara la validación, firma y publicación del APK. Si editas `versionName` manualmente para un parche (tercer dígito), también se trata como manual: el workflow espera que pushees el tag explícito.
+
+### Secretos
 
 Secretos necesarios en GitHub (`Settings → Secrets and variables → Actions`):
 
@@ -112,12 +135,7 @@ Secretos necesarios en GitHub (`Settings → Secrets and variables → Actions`)
 | `KEY_ALIAS` | Alias de la clave de firma |
 | `KEY_PASSWORD` | Contraseña de la clave |
 
-Publicar una versión:
-
-```bash
-git tag v0.4.0
-git push origin main --follow-tags
-```
+El workflow usa `GITHUB_TOKEN` con `contents: write` para commitear el bump de parche y pushear el tag; el push hecho con ese token no vuelve a disparar otro workflow.
 
 El repositorio debe ser público para que la app consulte `releases/latest` sin token. La primera instalación de una build release debe hacerse manualmente si venías de una build debug (firma distinta); las siguientes actualizaciones desde la app conservan los datos.
 

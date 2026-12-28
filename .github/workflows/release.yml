@@ -2,18 +2,92 @@ name: Release Android APK
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
+  # Releases de parche (tercer dígito): automáticos al subir cambios de la app Android a main.
+  # - Si versionName coincide con el último tag vX.Y.Z y hay cambios en android/, sube el parche
+  #   y versionCode, commitea, crea el tag y publica el APK en el mismo run.
+  # - Los releases de dígito medio o mayor son MANUALES: se cambia versionName/versionCode a mano,
+  #   se hace push a main y luego se pushea el tag vX.Y.0 a mano (ver README → Publicar una release).
+  #   Si versionName no coincide con el último tag, este job no autoincrementa.
+  auto-tag:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.bump.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Detect Android changes and bump patch
+        id: bump
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --tags --force
+          LATEST_TAG="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)"
+          if [ -z "$LATEST_TAG" ]; then
+            echo "No hay tags vX.Y.Z previos; no se genera tag automático."
+            exit 0
+          fi
+          if git diff --quiet "$LATEST_TAG"..HEAD -- android/; then
+            echo "Sin cambios en android/ desde $LATEST_TAG; no se genera tag."
+            exit 0
+          fi
+          GRADLE=android/app/build.gradle.kts
+          VERSION_NAME="$(sed -nE 's/.*versionName = "([^"]+)".*/\1/p' "$GRADLE" | head -n1)"
+          VERSION_CODE="$(sed -nE 's/.*versionCode = ([0-9]+).*/\1/p' "$GRADLE" | head -n1)"
+          LATEST_VERSION="${LATEST_TAG#v}"
+          if [ "$VERSION_NAME" != "$LATEST_VERSION" ]; then
+            echo "versionName=$VERSION_NAME no coincide con el último tag $LATEST_TAG; se asume bump manual (dígito medio/mayor), no se autoincrementa."
+            exit 0
+          fi
+          if ! [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "versionName=$VERSION_NAME no tiene formato X.Y.Z; no se autoincrementa."
+            exit 0
+          fi
+          IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION_NAME"
+          NEW_VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"
+          NEW_CODE=$((VERSION_CODE + 1))
+          if git rev-parse -q --verify "refs/tags/v$NEW_VERSION" >/dev/null; then
+            echo "El tag v$NEW_VERSION ya existe; no se duplica."
+            exit 0
+          fi
+          echo "Cambios Android detectados: $VERSION_NAME -> $NEW_VERSION (versionCode $VERSION_CODE -> $NEW_CODE)"
+          sed -i -E "s/(versionCode = )[0-9]+/\1${NEW_CODE}/" "$GRADLE"
+          sed -i -E "s/(versionName = \")[^\"]+(\")/\1${NEW_VERSION}\2/" "$GRADLE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$GRADLE"
+          git commit -m "Controlithos $NEW_VERSION: release automático"
+          git tag "v$NEW_VERSION"
+          git push --atomic origin HEAD:main "refs/tags/v$NEW_VERSION"
+          echo "tag=v$NEW_VERSION" >> "$GITHUB_OUTPUT"
+
   release:
+    needs: auto-tag
+    if: >-
+      always() &&
+      (startsWith(github.ref, 'refs/tags/v') || needs.auto-tag.outputs.tag != '')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.auto-tag.outputs.tag || github.ref }}
 
       - name: Setup Java
         uses: actions/setup-java@v5
@@ -35,10 +109,12 @@ jobs:
 
       - name: Validate tag matches versionName
         shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.auto-tag.outputs.tag || github.ref_name }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${RELEASE_TAG#v}"
           if ! grep -q "versionName = \"$VERSION\"" android/app/build.gradle.kts; then
-            echo "El tag $GITHUB_REF_NAME no coincide con versionName de app/build.gradle.kts"
+            echo "El tag $RELEASE_TAG no coincide con versionName de app/build.gradle.kts"
             exit 1
           fi
 
@@ -71,14 +147,16 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose android/app/build/outputs/apk/release/app-release.apk
 
       - name: Prepare release APK
+        env:
+          RELEASE_TAG: ${{ needs.auto-tag.outputs.tag || github.ref_name }}
         run: |
-          cp android/app/build/outputs/apk/release/app-release.apk "Controlithos-${GITHUB_REF_NAME}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "Controlithos-${RELEASE_TAG}.apk"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Controlithos ${{ github.ref_name }}
-          tag_name: ${{ github.ref_name }}
+          name: Controlithos ${{ needs.auto-tag.outputs.tag || github.ref_name }}
+          tag_name: ${{ needs.auto-tag.outputs.tag || github.ref_name }}
           generate_release_notes: true
           make_latest: true
-          files: Controlithos-${{ github.ref_name }}.apk
+          files: Controlithos-${{ needs.auto-tag.outputs.tag || github.ref_name }}.apk

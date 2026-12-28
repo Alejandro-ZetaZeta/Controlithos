@@ -776,14 +776,6 @@ private fun HistoryPanel(
             animationKey = chartKey,
         )
         ChartRow(
-            label = "Carga (1 min)",
-            detail = "máx ${fmt(pts.maxOf { it.load1 }, 2)}",
-            values = pts.map { it.load1.toFloat() },
-            color = MythCyan,
-            onExpand = { onExpand("load") },
-            animationKey = chartKey,
-        )
-        ChartRow(
             label = "Escritura de disco",
             detail = "máx ${fmt(pts.maxOf { it.diskWriteMaxMbps }, 2, " MB/s")}",
             values = pts.map { it.diskWriteMbps.toFloat() },
@@ -799,17 +791,6 @@ private fun HistoryPanel(
             onExpand = { onExpand("read") },
             animationKey = chartKey,
         )
-        val freeGbs = pts.mapNotNull { it.diskFreeGb?.toFloat() }
-        if (freeGbs.size >= 2) {
-            ChartRow(
-                label = "Disco libre",
-                detail = "mín ${fmt(pts.mapNotNull { it.diskFreeGb }.minOrNull(), 2, " GB")}",
-                values = freeGbs,
-                color = MythSeafoam,
-                onExpand = { onExpand("disk_free") },
-                animationKey = chartKey,
-            )
-        }
         ChartRow(
             label = "Utilización de disco",
             detail = "máx ${fmt(pts.maxOf { it.diskUtilMaxPct }, 1, "%")}",

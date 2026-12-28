@@ -10,7 +10,7 @@ Monitor autoalojado de servidores Linux con app Android propia. El servidor reco
   - perfiles múltiples por servidor en SQLite local;
   - tokens cifrados con AES-256-GCM y clave aleatoria de AndroidKeyStore;
   - avatar GIF local por servidor;
-  - dashboard en vivo, sensores, procesos top, historial y gráficas expandibles (CPU, temperatura, RAM, carga, disco, RAPL, red, swap y errores de API);
+  - dashboard en vivo, sensores, procesos top, historial y gráficas expandibles (CPU, temperatura, RAM, disco, RAPL, red, swap y errores de API);
   - tres temas: **Abismo** (predeterminado), **Cristal** (cristal líquido flotante) y **Aero** (Frutiger Aero);
   - alertas nativas en segundo plano sin servicios de terceros, con aviso local si se pierde la conexión;
   - actualizaciones integradas desde GitHub Releases.

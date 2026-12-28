@@ -83,18 +83,6 @@ private fun seriesFor(metric: String, history: HistoryData?): ExpandedSeries {
             color = MythViolet,
             points = pts.map { it.t to it.swapPct.toFloat() },
         )
-        "load" -> ExpandedSeries(
-            title = "Carga (1 min)",
-            unit = "",
-            color = MythCyan,
-            points = pts.map { it.t to it.load1.toFloat() },
-        )
-        "disk_free" -> ExpandedSeries(
-            title = "Disco libre",
-            unit = "GB",
-            color = MythSeafoam,
-            points = pts.mapNotNull { p -> p.diskFreeGb?.let { p.t to it.toFloat() } },
-        )
         "read" -> ExpandedSeries(
             title = "Lectura de disco",
             unit = "MB/s",

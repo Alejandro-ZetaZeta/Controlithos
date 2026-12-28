@@ -134,5 +134,5 @@ Todas excepto `/health` requieren `Authorization: Bearer <token>`.
 - **Alertas nativas**: `AlertService` mantiene una conexión SSE por perfil en un servicio en primer plano y muestra notificaciones propias de Android. No depende de ntfy ni Firebase. Requiere Tailscale activo, permiso de notificaciones y, recomendablemente, desactivar la optimización de batería para la app.
 - **Actualizaciones**: consulta `https://api.github.com/repos/Alejandro-ZetaZeta/Controlithos/releases/latest`, descarga el APK del release y abre el instalador del sistema.
 - **Temas**: Abismo, Cristal y Aero; se guardan en la tabla `settings` y se aplican al instante.
-- **Historial**: no se almacena localmente; se consulta al servidor. Las gráficas se pueden expandir individualmente desde el dashboard (CPU, temperatura, RAM, carga, disco, RAPL, red, swap y errores de API). También muestra procesos top CPU/memoria de la última muestra del colector.
+- **Historial**: no se almacena localmente; se consulta al servidor. Las gráficas se pueden expandir individualmente desde el dashboard (CPU, temperatura, RAM, disco, RAPL, red, swap y errores de API). También muestra procesos top CPU/memoria de la última muestra del colector.
 - **Avisos de conexión**: si un servidor no responde durante 2 minutos, la app muestra una notificación local persistente que se limpia al reconectar.

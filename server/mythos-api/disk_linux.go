@@ -4,10 +4,10 @@ package main
 
 import "syscall"
 
-func readDiskSpace() (totalGB, usedGB, freeGB, usedPct float64) {
+func readStatfs(path string) (totalGB, usedGB, freeGB, usedPct float64) {
 	var st syscall.Statfs_t
-	if err := syscall.Statfs("/", &st); err != nil {
-		return
+	if err := syscall.Statfs(path, &st); err != nil {
+		return 0, 0, 0, 0
 	}
 	bsize := float64(st.Bsize)
 	total := float64(st.Blocks) * bsize
@@ -20,4 +20,8 @@ func readDiskSpace() (totalGB, usedGB, freeGB, usedPct float64) {
 		usedPct = round(100*used/(used+free), 1)
 	}
 	return
+}
+
+func readDiskSpace() (totalGB, usedGB, freeGB, usedPct float64) {
+	return readStatfs("/")
 }

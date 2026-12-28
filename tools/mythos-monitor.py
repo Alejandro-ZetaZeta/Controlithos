@@ -44,9 +44,12 @@ PEAK_START = _env_hm("CONTROLITHOS_PEAK_START", (2, 50))
 PEAK_END = _env_hm("CONTROLITHOS_PEAK_END", (3, 50))
 PEAK_ENABLED = PEAK_START != PEAK_END
 RETAIN_DAYS = _env_int("CONTROLITHOS_RETENTION_DAYS", 35, 1)
+DISK_DEVICE_ENV = os.environ.get("CONTROLITHOS_DISK_DEVICE", "").strip()
+DISK_MOUNTS = [m.strip() for m in os.environ.get("CONTROLITHOS_DISK_MOUNTS", "/").split(",") if m.strip()] or ["/"]
+NET_EXCLUDE_PREFIXES = ("docker", "veth", "br-", "virbr", "tailscale")
 SERVICE_PROCESS_MATCH = os.environ.get("CONTROLITHOS_SERVICE_PROCESS", "backend.app.main:app").strip()
-PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
-CLK_TCK = os.sysconf("SC_CLK_TCK")
+PAGE_SIZE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+CLK_TCK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 REQ_RE = re.compile(r'"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) (\S+) HTTP/[^"]+" (\d{3})')
 _DEFAULT_ENDPOINTS = {
     "/api/predict",
@@ -82,30 +85,139 @@ def cpu_times():
     return sum(v), v[3] + v[4], v[4]
 
 
-def diskstats():
-    for line in read_text("/proc/diskstats").splitlines():
+def read_diskstats_map(text=None):
+    raw = read_text("/proc/diskstats") if text is None else text
+    out = {}
+    for line in raw.splitlines():
         p = line.split()
-        if len(p) >= 14 and p[2] == "sda":
-            return {
+        if len(p) >= 14:
+            out[p[2]] = {
                 "sectors_read": int(p[5]),
                 "sectors_written": int(p[9]),
                 "read_ios": int(p[3]),
                 "write_ios": int(p[7]),
                 "io_ms": int(p[12]),
             }
-    raise RuntimeError("sda not found in /proc/diskstats")
+    return out
+
+
+def parse_mountinfo_root(text, mount_point="/"):
+    for line in text.splitlines():
+        left = line.split(" - ", 1)[0]
+        fields = left.split()
+        if len(fields) < 3:
+            continue
+        if fields[4].replace("\\040", " ") == mount_point:
+            return fields[2]
+    return None
+
+
+def resolve_device_name(majmin, sys_dev_block="/sys/dev/block", sys_class_block="/sys/class/block"):
+    if not majmin:
+        return None
+    real = os.path.realpath(os.path.join(sys_dev_block, majmin))
+    name = os.path.basename(real)
+    if not name:
+        return None
+    if os.path.exists(os.path.join(sys_class_block, name, "partition")):
+        name = os.path.basename(os.path.dirname(real))
+    return name or None
+
+
+def pick_disk_device(names, preferred="", is_partition=None):
+    if is_partition is None:
+        is_partition = lambda n: os.path.exists(f"/sys/class/block/{n}/partition")
+    if preferred and preferred in names:
+        return preferred
+    skip = ("loop", "ram", "zram", "sr", "fd", "dm-", "md")
+    usable = [n for n in sorted(names) if not n.startswith(skip) and not is_partition(n)]
+    for prefix in ("nvme", "vd", "xvd", "sd", "mmcblk", "hd"):
+        for n in usable:
+            if n.startswith(prefix):
+                return n
+    return usable[0] if usable else None
+
+
+def detect_root_disk_device():
+    if DISK_DEVICE_ENV:
+        return DISK_DEVICE_ENV
+    try:
+        majmin = parse_mountinfo_root(read_text("/proc/self/mountinfo"))
+        if majmin:
+            return resolve_device_name(majmin)
+    except Exception:
+        pass
+    return None
+
+
+def parse_netdev(text):
+    stats = {}
+    for line in text.splitlines()[1:]:
+        if ":" not in line:
+            continue
+        iface, rest = line.split(":", 1)
+        iface = iface.strip()
+        nums = rest.split()
+        if len(nums) < 16:
+            continue
+        try:
+            stats[iface] = {
+                "rx_bytes": int(nums[0]), "rx_errors": int(nums[2]), "rx_drops": int(nums[3]),
+                "tx_bytes": int(nums[8]), "tx_errors": int(nums[10]), "tx_drops": int(nums[11]),
+            }
+        except ValueError:
+            continue
+    return stats
+
+
+def net_totals(stats):
+    out = {"rx_bytes": 0, "tx_bytes": 0, "rx_errors": 0, "tx_errors": 0, "rx_drops": 0, "tx_drops": 0}
+    for iface, s in stats.items():
+        if iface == "lo" or iface.startswith(NET_EXCLUDE_PREFIXES):
+            continue
+        for k in out:
+            out[k] += s.get(k, 0)
+    return out
+
+
+def usage_dict(total, used, free):
+    return {
+        "total_gb": round(total / 1073741824, 2),
+        "used_gb": round(used / 1073741824, 2),
+        "free_gb": round(free / 1073741824, 2),
+        "used_pct": round(100.0 * used / (used + free), 1) if (used + free) else None,
+    }
+
+
+def filesystems_stats(mounts):
+    out = {}
+    for mp in mounts:
+        try:
+            st = os.statvfs(mp)
+            total = st.f_blocks * st.f_frsize
+            used = (st.f_blocks - st.f_bfree) * st.f_frsize
+            free = st.f_bavail * st.f_frsize
+            out[mp] = usage_dict(total, used, free)
+        except Exception:
+            continue
+    return out
 
 
 def loadavg():
     return [float(x) for x in read_text("/proc/loadavg").split()[:3]]
 
 
-def disk_space():
-    st = os.statvfs("/")
-    total = st.f_blocks * st.f_frsize
-    used = (st.f_blocks - st.f_bfree) * st.f_frsize
-    free = st.f_bavail * st.f_frsize
-    return total, used, free
+def system_info():
+    out = {}
+    try:
+        out["uptime_s"] = round(float(read_text("/proc/uptime").split()[0]), 1)
+    except Exception:
+        pass
+    try:
+        out["boot_id"] = read_text("/proc/sys/kernel/random/boot_id").strip()
+    except Exception:
+        pass
+    return out
 
 
 def rapl_energy():
@@ -158,20 +270,46 @@ def hwmon_sensors():
     return temps, fans
 
 
-def power_state():
+def power_state(base="/sys/class/power_supply"):
     out = {"ac_online": None, "batt_status": None, "batt_capacity": None}
     try:
-        out["ac_online"] = read_text("/sys/class/power_supply/AC/online").strip() == "1"
+        names = sorted(os.listdir(base))
     except Exception:
-        pass
-    try:
-        out["batt_status"] = read_text("/sys/class/power_supply/BAT0/status").strip()
-    except Exception:
-        pass
-    try:
-        out["batt_capacity"] = int(read_text("/sys/class/power_supply/BAT0/capacity").strip())
-    except Exception:
-        pass
+        names = []
+    ac_names, bat_names = [], []
+    for name in names:
+        p = os.path.join(base, name)
+        typ = ""
+        try:
+            typ = read_text(os.path.join(p, "type")).strip()
+        except Exception:
+            pass
+        upper = name.upper()
+        if (typ == "Mains" or upper in ("AC", "ACAD", "ADP1", "AC0", "AC1") or upper.startswith("AC")) \
+                and os.path.exists(os.path.join(p, "online")):
+            ac_names.append(name)
+        if (typ == "Battery" or upper.startswith("BAT")) and os.path.exists(os.path.join(p, "capacity")):
+            bat_names.append(name)
+    for name in ac_names or ["AC"]:
+        try:
+            out["ac_online"] = read_text(os.path.join(base, name, "online")).strip() == "1"
+            break
+        except Exception:
+            continue
+    for name in bat_names or ["BAT0"]:
+        found = False
+        try:
+            out["batt_status"] = read_text(os.path.join(base, name, "status")).strip()
+            found = True
+        except Exception:
+            pass
+        try:
+            out["batt_capacity"] = int(read_text(os.path.join(base, name, "capacity")).strip())
+            found = True
+        except Exception:
+            pass
+        if found:
+            break
     return out
 
 
@@ -201,6 +339,7 @@ class ServiceWatcher:
         self.log_inode = None
         self.log_offset = 0
         self.prev_cg = None
+        self.prev_oom_kill = None
 
     def discover(self, now):
         if self.cid and self.log_path and os.path.exists(self.log_path) and now - self.last_discover < 60:
@@ -235,6 +374,7 @@ class ServiceWatcher:
                 self.cid = cid
                 self.cg_path = cg_path
                 self.prev_cg = None
+                self.prev_oom_kill = None
                 self.log_path = log_path
                 self.log_inode = None
                 self.log_offset = 0
@@ -257,14 +397,32 @@ class ServiceWatcher:
                         pass
 
     def read_cgroup(self, dt):
-        out = {"cpu_pct": None, "mem_mb": None, "mem_peak_mb": None,
-               "read_mbps": None, "write_mbps": None,
+        out = {"cpu_pct": None, "mem_mb": None, "mem_peak_mb": None, "mem_limit_mb": None,
+               "oom_kills": None, "read_mbps": None, "write_mbps": None,
                "read_iops": None, "write_iops": None}
         if not self.cg_path or not os.path.isdir(self.cg_path):
             return out
         try:
             out["mem_mb"] = round(int(read_text(self.cg_path + "/memory.current")) / 1048576, 1)
             out["mem_peak_mb"] = round(int(read_text(self.cg_path + "/memory.peak")) / 1048576, 1)
+        except Exception:
+            pass
+        try:
+            raw_max = read_text(self.cg_path + "/memory.max").strip()
+            if raw_max != "max":
+                out["mem_limit_mb"] = round(int(raw_max) / 1048576, 1)
+        except Exception:
+            pass
+        try:
+            oom = None
+            for line in read_text(self.cg_path + "/memory.events").splitlines():
+                parts = line.split()
+                if len(parts) == 2 and parts[0] == "oom_kill":
+                    oom = int(parts[1])
+                    break
+            if oom is not None:
+                out["oom_kills"] = 0 if self.prev_oom_kill is None else max(0, oom - self.prev_oom_kill)
+                self.prev_oom_kill = oom
         except Exception:
             pass
         cur = {}
@@ -364,10 +522,70 @@ class Sampler:
         self.prev_t = None
         self.prev_cpu = None
         self.prev_disk = None
+        self.prev_disk_dev = None
+        self.disk_device = None
+        self.prev_net = None
         self.prev_rapl = None
         self.prev_procs = {}
         self.service = ServiceWatcher()
         self.last_prune = 0.0
+        self._last_errors = {}
+
+    def log_error(self, section, exc):
+        msg = str(exc)
+        if self._last_errors.get(section) != msg:
+            self._last_errors[section] = msg
+            print(f"mythos-monitor: error en {section}: {msg}", file=sys.stderr, flush=True)
+
+    def net_metrics(self, dt):
+        out = {"net_rx_mbps": None, "net_tx_mbps": None,
+               "net_rx_errors": None, "net_tx_errors": None,
+               "net_rx_drops": None, "net_tx_drops": None}
+        try:
+            cur = net_totals(parse_netdev(read_text("/proc/net/dev")))
+        except Exception as exc:
+            self.log_error("red", exc)
+            return out
+        prev = self.prev_net
+        self.prev_net = cur
+        if prev and dt > 0:
+            out["net_rx_mbps"] = round(max(0, cur["rx_bytes"] - prev["rx_bytes"]) / 1048576 / dt, 3)
+            out["net_tx_mbps"] = round(max(0, cur["tx_bytes"] - prev["tx_bytes"]) / 1048576 / dt, 3)
+            out["net_rx_errors"] = max(0, cur["rx_errors"] - prev["rx_errors"])
+            out["net_tx_errors"] = max(0, cur["tx_errors"] - prev["tx_errors"])
+            out["net_rx_drops"] = max(0, cur["rx_drops"] - prev["rx_drops"])
+            out["net_tx_drops"] = max(0, cur["tx_drops"] - prev["tx_drops"])
+        return out
+
+    def disk_io_metrics(self, dt):
+        out = {"disk_read_mbps": None, "disk_write_mbps": None, "disk_read_iops": None,
+               "disk_write_iops": None, "disk_util_pct": None, "disk_device": None}
+        try:
+            ds_map = read_diskstats_map()
+            if self.disk_device is None:
+                self.disk_device = detect_root_disk_device()
+            dev = pick_disk_device(list(ds_map.keys()), self.disk_device or "")
+            self.disk_device = dev
+            out["disk_device"] = dev
+            if not dev or dev not in ds_map:
+                return out
+            ds = ds_map[dev]
+            if self.prev_disk and self.prev_disk_dev == dev and dt > 0:
+                dr = ds["sectors_read"] - self.prev_disk["sectors_read"]
+                dw = ds["sectors_written"] - self.prev_disk["sectors_written"]
+                rio = ds["read_ios"] - self.prev_disk["read_ios"]
+                wio = ds["write_ios"] - self.prev_disk["write_ios"]
+                dio = ds["io_ms"] - self.prev_disk["io_ms"]
+                out.update(disk_read_mbps=round(max(0, dr) * 512 / 1048576 / dt, 3),
+                           disk_write_mbps=round(max(0, dw) * 512 / 1048576 / dt, 3),
+                           disk_read_iops=round(max(0, rio) / dt, 1),
+                           disk_write_iops=round(max(0, wio) / dt, 1),
+                           disk_util_pct=round(min(100.0, 100.0 * max(0, dio) / (dt * 1000.0)), 1))
+            self.prev_disk = ds
+            self.prev_disk_dev = dev
+        except Exception as exc:
+            self.log_error("disco E/S", exc)
+        return out
 
     def procs(self, dt):
         cur = {}
@@ -415,74 +633,115 @@ class Sampler:
         rec = {"ts": iso, "t": round(now, 3), "dt": round(dt, 2),
                "mode": "peak" if is_peak(local) else "idle"}
 
-        total, idle, iowait = cpu_times()
-        if self.prev_cpu and dt > 0:
-            dtotal = total - self.prev_cpu[0]
-            didle = idle - self.prev_cpu[1]
-            diowait = iowait - self.prev_cpu[2]
-            rec["cpu_pct"] = round_or_none(100.0 * (1.0 - didle / dtotal), 2) if dtotal else None
-            rec["iowait_pct"] = round_or_none(100.0 * diowait / dtotal, 2) if dtotal else None
-        else:
+        try:
+            total, idle, iowait = cpu_times()
+            if self.prev_cpu and dt > 0:
+                dtotal = total - self.prev_cpu[0]
+                didle = idle - self.prev_cpu[1]
+                diowait = iowait - self.prev_cpu[2]
+                rec["cpu_pct"] = round_or_none(100.0 * (1.0 - didle / dtotal), 2) if dtotal else None
+                rec["iowait_pct"] = round_or_none(100.0 * diowait / dtotal, 2) if dtotal else None
+            else:
+                rec["cpu_pct"] = None
+                rec["iowait_pct"] = None
+            self.prev_cpu = (total, idle, iowait)
+        except Exception as exc:
+            self.log_error("CPU", exc)
             rec["cpu_pct"] = None
             rec["iowait_pct"] = None
-        self.prev_cpu = (total, idle, iowait)
-        rec["load1"], rec["load5"], rec["load15"] = loadavg()
 
-        mi = meminfo()
-        mt = mi.get("MemTotal", 0)
-        ma = mi.get("MemAvailable", 0)
-        mu = max(0, mt - ma)
-        st = mi.get("SwapTotal", 0)
-        sf = mi.get("SwapFree", 0)
-        su = max(0, st - sf)
-        rec.update(mem_total_mb=round(mt / 1048576, 1), mem_used_mb=round(mu / 1048576, 1),
-                   mem_avail_mb=round(ma / 1048576, 1),
-                   mem_used_pct=round(100.0 * mu / mt, 1) if mt else None,
-                   swap_used_mb=round(su / 1048576, 1),
-                   swap_pct=round(100.0 * su / st, 1) if st else 0.0)
+        try:
+            rec["load1"], rec["load5"], rec["load15"] = loadavg()
+        except Exception as exc:
+            self.log_error("loadavg", exc)
+            rec["load1"] = rec["load5"] = rec["load15"] = None
 
-        dtot, dused, dfree = disk_space()
-        rec.update(disk_total_gb=round(dtot / 1073741824, 2),
-                   disk_used_gb=round(dused / 1073741824, 2),
-                   disk_free_gb=round(dfree / 1073741824, 2),
-                   disk_used_pct=round(100.0 * dused / (dused + dfree), 1) if (dused + dfree) else None)
+        try:
+            mi = meminfo()
+            mt = mi.get("MemTotal", 0)
+            ma = mi.get("MemAvailable", 0)
+            mu = max(0, mt - ma)
+            st = mi.get("SwapTotal", 0)
+            sf = mi.get("SwapFree", 0)
+            su = max(0, st - sf)
+            rec.update(mem_total_mb=round(mt / 1048576, 1), mem_used_mb=round(mu / 1048576, 1),
+                       mem_avail_mb=round(ma / 1048576, 1),
+                       mem_used_pct=round(100.0 * mu / mt, 1) if mt else None,
+                       swap_used_mb=round(su / 1048576, 1),
+                       swap_pct=round(100.0 * su / st, 1) if st else 0.0)
+        except Exception as exc:
+            self.log_error("memoria", exc)
 
-        ds = diskstats()
-        if self.prev_disk and dt > 0:
-            dr = ds["sectors_read"] - self.prev_disk["sectors_read"]
-            dw = ds["sectors_written"] - self.prev_disk["sectors_written"]
-            rio = ds["read_ios"] - self.prev_disk["read_ios"]
-            wio = ds["write_ios"] - self.prev_disk["write_ios"]
-            dio = ds["io_ms"] - self.prev_disk["io_ms"]
-            rec.update(disk_read_mbps=round(dr * 512 / 1048576 / dt, 3),
-                       disk_write_mbps=round(dw * 512 / 1048576 / dt, 3),
-                       disk_read_iops=round(rio / dt, 1),
-                       disk_write_iops=round(wio / dt, 1),
-                       disk_util_pct=round(min(100.0, 100.0 * dio / (dt * 1000.0)), 1))
-        else:
-            rec.update(disk_read_mbps=None, disk_write_mbps=None, disk_read_iops=None,
-                       disk_write_iops=None, disk_util_pct=None)
-        self.prev_disk = ds
+        try:
+            mounts = filesystems_stats(DISK_MOUNTS)
+            rec["filesystems"] = mounts
+            root = mounts.get("/") or filesystems_stats(["/"]).get("/")
+            if root:
+                rec.update(disk_total_gb=root["total_gb"], disk_used_gb=root["used_gb"],
+                           disk_free_gb=root["free_gb"], disk_used_pct=root["used_pct"])
+        except Exception as exc:
+            self.log_error("disco espacio", exc)
 
-        r = rapl_energy()
-        if r and self.prev_rapl and dt > 0:
-            prev_e, prev_m = self.prev_rapl
-            e, m = r
-            span = m if m else 262143328850
-            d = (e - prev_e) % span
-            rec["rapl_w"] = round(d / 1e6 / dt, 3)
-        else:
+        try:
+            rec.update(self.disk_io_metrics(dt))
+        except Exception as exc:
+            self.log_error("disco E/S", exc)
+
+        try:
+            rec.update(self.net_metrics(dt))
+        except Exception as exc:
+            self.log_error("red", exc)
+
+        try:
+            rec.update(system_info())
+        except Exception as exc:
+            self.log_error("sistema", exc)
+
+        try:
+            r = rapl_energy()
+            if r and self.prev_rapl and dt > 0:
+                prev_e, prev_m = self.prev_rapl
+                e, m = r
+                span = m if m else 262143328850
+                d = (e - prev_e) % span
+                rec["rapl_w"] = round(d / 1e6 / dt, 3)
+            else:
+                rec["rapl_w"] = None
+            self.prev_rapl = r
+        except Exception as exc:
+            self.log_error("RAPL", exc)
             rec["rapl_w"] = None
-        self.prev_rapl = r
 
-        self.service.discover(now)
-        rec["service"] = self.service.read_cgroup(dt)
-        rec["api"] = self.service.poll_api()
-        rec.update(power_state())
-        temps, fans = hwmon_sensors()
-        rec["temps_c"] = temps
-        rec["fans_rpm"] = fans
-        rec["top_cpu"], rec["top_mem"] = self.procs(dt)
+        try:
+            self.service.discover(now)
+            rec["service"] = self.service.read_cgroup(dt)
+            rec["api"] = self.service.poll_api()
+        except Exception as exc:
+            self.log_error("servicio", exc)
+            rec["service"] = {}
+            rec["api"] = {"total": 0, "api_predict": 0, "api_ok": 0, "api_4xx": 0,
+                          "api_5xx": 0, "api_options": 0, "health": 0, "docs": 0, "scans": 0}
+
+        try:
+            rec.update(power_state())
+        except Exception as exc:
+            self.log_error("energía", exc)
+            rec.update(ac_online=None, batt_status=None, batt_capacity=None)
+
+        try:
+            temps, fans = hwmon_sensors()
+            rec["temps_c"] = temps
+            rec["fans_rpm"] = fans
+        except Exception as exc:
+            self.log_error("sensores", exc)
+            rec["temps_c"] = {}
+            rec["fans_rpm"] = {}
+
+        try:
+            rec["top_cpu"], rec["top_mem"] = self.procs(dt)
+        except Exception as exc:
+            self.log_error("procesos", exc)
+            rec["top_cpu"], rec["top_mem"] = [], []
         return rec
 
     def prune(self, now):

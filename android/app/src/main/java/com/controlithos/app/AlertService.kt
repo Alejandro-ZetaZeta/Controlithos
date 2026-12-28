@@ -14,6 +14,7 @@ class AlertService : Service() {
     companion object {
         private const val TAG = "ControlithosAlerts"
         private const val ACTION_RELOAD = "com.controlithos.app.ACTION_RELOAD"
+        private const val OFFLINE_NOTIFY_MS = 120_000L
 
         fun start(context: Context) {
             try {
@@ -78,6 +79,8 @@ class AlertService : Service() {
         for (p in profiles) {
             Thread {
                 val client = ApiClient(p.baseUrl, p.token)
+                var downSince = 0L
+                var offlineNotified = false
                 while (generation.get() == gen && !Thread.currentThread().isInterrupted) {
                     client.streamAlerts(
                         isActive = { generation.get() == gen && !Thread.currentThread().isInterrupted },
@@ -88,8 +91,20 @@ class AlertService : Service() {
                                 Log.w(TAG, "No se pudo mostrar alerta: ${e.message}")
                             }
                         },
-                        onConnected = {},
-                        onError = { msg -> Log.d(TAG, "Stream ${p.name}: $msg") },
+                        onConnected = {
+                            downSince = 0L
+                            offlineNotified = false
+                            AlertNotifier.clearServerOffline(applicationContext, p.id)
+                        },
+                        onError = { msg ->
+                            Log.d(TAG, "Stream ${p.name}: $msg")
+                            val now = System.currentTimeMillis()
+                            if (downSince == 0L) downSince = now
+                            if (!offlineNotified && now - downSince >= OFFLINE_NOTIFY_MS) {
+                                offlineNotified = true
+                                AlertNotifier.showServerOffline(applicationContext, p.name, p.id)
+                            }
+                        },
                     )
                     if (generation.get() != gen) break
                     try {

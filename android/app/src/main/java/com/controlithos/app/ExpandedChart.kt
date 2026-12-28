@@ -71,6 +71,66 @@ private fun seriesFor(metric: String, history: HistoryData?): ExpandedSeries {
             color = MythAmber,
             points = pts.mapNotNull { p -> p.tempMaxC?.let { p.t to it.toFloat() } },
         )
+        "mem" -> ExpandedSeries(
+            title = "RAM usada",
+            unit = "%",
+            color = MythSeafoam,
+            points = pts.map { it.t to it.memUsedPct.toFloat() },
+        )
+        "swap" -> ExpandedSeries(
+            title = "Swap",
+            unit = "%",
+            color = MythViolet,
+            points = pts.map { it.t to it.swapPct.toFloat() },
+        )
+        "load" -> ExpandedSeries(
+            title = "Carga (1 min)",
+            unit = "",
+            color = MythCyan,
+            points = pts.map { it.t to it.load1.toFloat() },
+        )
+        "disk_free" -> ExpandedSeries(
+            title = "Disco libre",
+            unit = "GB",
+            color = MythSeafoam,
+            points = pts.mapNotNull { p -> p.diskFreeGb?.let { p.t to it.toFloat() } },
+        )
+        "read" -> ExpandedSeries(
+            title = "Lectura de disco",
+            unit = "MB/s",
+            color = MythViolet,
+            points = pts.map { it.t to it.diskReadMbps.toFloat() },
+        )
+        "disk_util" -> ExpandedSeries(
+            title = "Utilización de disco",
+            unit = "%",
+            color = MythViolet,
+            points = pts.map { it.t to it.diskUtilPct.toFloat() },
+        )
+        "rapl" -> ExpandedSeries(
+            title = "Potencia RAPL",
+            unit = "W",
+            color = MythAmber,
+            points = pts.map { it.t to it.raplW.toFloat() },
+        )
+        "net_rx" -> ExpandedSeries(
+            title = "Red recibida",
+            unit = "MB/s",
+            color = MythCyan,
+            points = pts.map { it.t to it.netRxMbps.toFloat() },
+        )
+        "net_tx" -> ExpandedSeries(
+            title = "Red enviada",
+            unit = "MB/s",
+            color = MythViolet,
+            points = pts.map { it.t to it.netTxMbps.toFloat() },
+        )
+        "api_errors" -> ExpandedSeries(
+            title = "Errores API servicio",
+            unit = "req",
+            color = MythCoral,
+            points = pts.map { it.t to (it.api4xx + it.api5xx).toFloat() },
+        )
         "write" -> ExpandedSeries(
             title = "Escritura de disco",
             unit = "MB/s",

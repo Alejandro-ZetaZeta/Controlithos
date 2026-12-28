@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"math"
 	"os"
@@ -27,19 +26,43 @@ type raplReading struct {
 	max    float64
 }
 
-type liveCollector struct {
-	prevTime time.Time
-	prevCPU  cpuTimes
-	hasCPU   bool
-	prevDisk diskCounters
-	hasDisk  bool
-	prevRAPL raplReading
-	hasRAPL  bool
+type netCounters struct {
+	rxBytes, txBytes, rxErrors, txErrors, rxDrops, txDrops float64
 }
 
-func modeFor(t time.Time) string {
+type liveCollector struct {
+	prevTime     time.Time
+	prevCPU      cpuTimes
+	hasCPU       bool
+	prevDisk     diskCounters
+	hasDisk      bool
+	prevNet      netCounters
+	hasNet       bool
+	prevRAPL     raplReading
+	hasRAPL      bool
+	diskDevice   string
+	peakEnabled  bool
+	peakStartMin int
+	peakEndMin   int
+	mounts       []string
+}
+
+func inPeakWindow(hm, start, end int) bool {
+	if start == end {
+		return false
+	}
+	if start < end {
+		return hm >= start && hm < end
+	}
+	return hm >= start || hm < end
+}
+
+func modeFor(t time.Time, enabled bool, startMin, endMin int) string {
+	if !enabled {
+		return "idle"
+	}
 	hm := t.Hour()*60 + t.Minute()
-	if hm >= 2*60+50 && hm < 3*60+50 {
+	if inPeakWindow(hm, startMin, endMin) {
 		return "peak"
 	}
 	return "idle"
@@ -97,28 +120,224 @@ func readLoadavg() [3]float64 {
 	return out
 }
 
-func readDiskstats() (diskCounters, error) {
-	f, err := os.Open("/proc/diskstats")
-	if err != nil {
-		return diskCounters{}, err
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		p := strings.Fields(sc.Text())
-		if len(p) < 14 || p[2] != "sda" {
+func parseDiskstatsMap(data string) map[string]diskCounters {
+	out := map[string]diskCounters{}
+	for _, line := range strings.Split(data, "\n") {
+		p := strings.Fields(line)
+		if len(p) < 14 {
 			continue
 		}
 		parse := func(i int) float64 {
 			v, _ := strconv.ParseFloat(p[i], 64)
 			return v
 		}
-		return diskCounters{
+		out[p[2]] = diskCounters{
 			sectorsRead: parse(5), sectorsWritten: parse(9),
 			readIOs: parse(3), writeIOs: parse(7), ioMS: parse(12),
-		}, nil
+		}
 	}
-	return diskCounters{}, os.ErrNotExist
+	return out
+}
+
+func parseMountinfoRootMajorMinor(data, mountPoint string) string {
+	for _, line := range strings.Split(data, "\n") {
+		left := strings.SplitN(line, " - ", 2)[0]
+		fields := strings.Fields(left)
+		if len(fields) < 5 {
+			continue
+		}
+		if strings.ReplaceAll(fields[4], `\040`, " ") == mountPoint {
+			return fields[2]
+		}
+	}
+	return ""
+}
+
+func blockDeviceNameForMajorMinor(majmin string, realpath func(string) (string, error), isPartition func(string) bool) string {
+	if majmin == "" {
+		return ""
+	}
+	real, err := realpath(filepath.Join("/sys/dev/block", majmin))
+	if err != nil || real == "" {
+		return ""
+	}
+	name := filepath.Base(real)
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		return ""
+	}
+	if isPartition(name) {
+		name = filepath.Base(filepath.Dir(real))
+	}
+	return name
+}
+
+func isPartitionBlock(name string) bool {
+	_, err := os.Stat(filepath.Join("/sys/class/block", name, "partition"))
+	return err == nil
+}
+
+func pickDiskDevice(names []string, preferred string, isPartition func(string) bool) string {
+	for _, n := range names {
+		if preferred != "" && n == preferred {
+			return n
+		}
+	}
+	usable := make([]string, 0, len(names))
+	for _, n := range names {
+		if strings.HasPrefix(n, "loop") || strings.HasPrefix(n, "ram") ||
+			strings.HasPrefix(n, "zram") || strings.HasPrefix(n, "sr") ||
+			strings.HasPrefix(n, "fd") || strings.HasPrefix(n, "dm-") ||
+			strings.HasPrefix(n, "md") {
+			continue
+		}
+		if isPartition(n) {
+			continue
+		}
+		usable = append(usable, n)
+	}
+	sort.Strings(usable)
+	for _, prefix := range []string{"nvme", "vd", "xvd", "sd", "mmcblk", "hd"} {
+		for _, n := range usable {
+			if strings.HasPrefix(n, prefix) {
+				return n
+			}
+		}
+	}
+	if len(usable) > 0 {
+		return usable[0]
+	}
+	return ""
+}
+
+func detectRootDiskDevice() string {
+	if env := strings.TrimSpace(os.Getenv("CONTROLITHOS_DISK_DEVICE")); env != "" {
+		return env
+	}
+	if data, err := readText("/proc/self/mountinfo"); err == nil {
+		majmin := parseMountinfoRootMajorMinor(data, "/")
+		if name := blockDeviceNameForMajorMinor(majmin, filepath.EvalSymlinks, isPartitionBlock); name != "" {
+			return name
+		}
+	}
+	return ""
+}
+
+func diskstatNames(m map[string]diskCounters) []string {
+	names := make([]string, 0, len(m))
+	for k := range m {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func parseNetDev(data string) map[string]netCounters {
+	out := map[string]netCounters{}
+	lines := strings.Split(data, "\n")
+	for i, line := range lines {
+		if i == 0 {
+			continue
+		}
+		idx := strings.Index(line, ":")
+		if idx < 0 {
+			continue
+		}
+		iface := strings.TrimSpace(line[:idx])
+		fields := strings.Fields(line[idx+1:])
+		if len(fields) < 16 {
+			continue
+		}
+		parse := func(i int) float64 {
+			v, _ := strconv.ParseFloat(fields[i], 64)
+			return v
+		}
+		out[iface] = netCounters{
+			rxBytes: parse(0), rxErrors: parse(2), rxDrops: parse(3),
+			txBytes: parse(8), txErrors: parse(10), txDrops: parse(11),
+		}
+	}
+	return out
+}
+
+func sumNetCounters(stats map[string]netCounters) netCounters {
+	var total netCounters
+	for iface, s := range stats {
+		if iface == "lo" || strings.HasPrefix(iface, "docker") ||
+			strings.HasPrefix(iface, "veth") || strings.HasPrefix(iface, "br-") ||
+			strings.HasPrefix(iface, "virbr") || strings.HasPrefix(iface, "tailscale") {
+			continue
+		}
+		total.rxBytes += s.rxBytes
+		total.txBytes += s.txBytes
+		total.rxErrors += s.rxErrors
+		total.txErrors += s.txErrors
+		total.rxDrops += s.rxDrops
+		total.txDrops += s.txDrops
+	}
+	return total
+}
+
+func readNetCounters() (netCounters, bool) {
+	data, err := readText("/proc/net/dev")
+	if err != nil {
+		return netCounters{}, false
+	}
+	return sumNetCounters(parseNetDev(data)), true
+}
+
+func readUptimeSeconds() (float64, bool) {
+	data, err := readText("/proc/uptime")
+	if err != nil {
+		return 0, false
+	}
+	fields := strings.Fields(data)
+	if len(fields) == 0 {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(fields[0], 64)
+	return v, err == nil
+}
+
+func readBootID() string {
+	data, err := readText("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(data)
+}
+
+func readFileSystems(mounts []string) map[string]any {
+	out := map[string]any{}
+	for _, mp := range mounts {
+		totalGB, usedGB, freeGB, usedPct := readStatfs(mp)
+		if totalGB <= 0 {
+			continue
+		}
+		out[mp] = map[string]any{
+			"total_gb": totalGB, "used_gb": usedGB, "free_gb": freeGB, "used_pct": usedPct,
+		}
+	}
+	return out
+}
+
+func readDiskCountersWithDevice(preferred string) (diskCounters, string, bool) {
+	data, err := readText("/proc/diskstats")
+	if err != nil {
+		return diskCounters{}, "", false
+	}
+	all := parseDiskstatsMap(data)
+	if len(all) == 0 {
+		return diskCounters{}, "", false
+	}
+	dev := preferred
+	if _, ok := all[dev]; !ok || dev == "" {
+		dev = pickDiskDevice(diskstatNames(all), detectRootDiskDevice(), isPartitionBlock)
+	}
+	if dev == "" {
+		return diskCounters{}, "", false
+	}
+	ds, ok := all[dev]
+	return ds, dev, ok
 }
 
 func readRAPL() (raplReading, bool) {
@@ -213,16 +432,54 @@ func hwmonSensors() (map[string]float64, map[string]float64) {
 }
 
 func readPowerState() (acOnline *bool, battStatus string, battCapacity *int) {
-	if raw, err := readText("/sys/class/power_supply/AC/online"); err == nil {
-		v := strings.TrimSpace(raw) == "1"
-		acOnline = &v
+	return readPowerStateAt("/sys/class/power_supply")
+}
+
+func readPowerStateAt(base string) (acOnline *bool, battStatus string, battCapacity *int) {
+	entries, _ := os.ReadDir(base)
+	var acNames, batNames []string
+	for _, e := range entries {
+		name := e.Name()
+		upper := strings.ToUpper(name)
+		typ := strings.TrimSpace(readTrim(filepath.Join(base, name, "type")))
+		if _, err := os.Stat(filepath.Join(base, name, "online")); err == nil &&
+			(typ == "Mains" || upper == "AC" || upper == "ACAD" || upper == "ADP1" || upper == "AC0" || upper == "AC1" || strings.HasPrefix(upper, "AC")) {
+			acNames = append(acNames, name)
+		}
+		if _, err := os.Stat(filepath.Join(base, name, "capacity")); err == nil &&
+			(typ == "Battery" || strings.HasPrefix(upper, "BAT")) {
+			batNames = append(batNames, name)
+		}
 	}
-	if raw, err := readText("/sys/class/power_supply/BAT0/status"); err == nil {
-		battStatus = strings.TrimSpace(raw)
+	sort.Strings(acNames)
+	sort.Strings(batNames)
+	if len(acNames) == 0 {
+		acNames = []string{"AC"}
 	}
-	if raw, err := readText("/sys/class/power_supply/BAT0/capacity"); err == nil {
-		if v, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil {
-			battCapacity = &v
+	if len(batNames) == 0 {
+		batNames = []string{"BAT0"}
+	}
+	for _, name := range acNames {
+		if raw, err := readText(filepath.Join(base, name, "online")); err == nil {
+			v := strings.TrimSpace(raw) == "1"
+			acOnline = &v
+			break
+		}
+	}
+	for _, name := range batNames {
+		found := false
+		if raw, err := readText(filepath.Join(base, name, "status")); err == nil {
+			battStatus = strings.TrimSpace(raw)
+			found = true
+		}
+		if raw, err := readText(filepath.Join(base, name, "capacity")); err == nil {
+			if v, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil {
+				battCapacity = &v
+				found = true
+			}
+		}
+		if found {
+			break
 		}
 	}
 	return
@@ -234,7 +491,7 @@ func (c *liveCollector) sample() map[string]any {
 		"ts":   now.Format(time.RFC3339),
 		"t":    float64(now.UnixNano()) / 1e9,
 		"live": true,
-		"mode": modeFor(now),
+		"mode": modeFor(now, c.peakEnabled, c.peakStartMin, c.peakEndMin),
 	}
 	var dt float64
 	if !c.prevTime.IsZero() {
@@ -277,19 +534,26 @@ func (c *liveCollector) sample() map[string]any {
 	rec["swap_used_mb"] = round(su/1048576, 1)
 	rec["swap_pct"] = swapPct
 
-	totalGB, usedGB, freeGB, usedPct := readDiskSpace()
+	mounts := c.mounts
+	if len(mounts) == 0 {
+		mounts = []string{"/"}
+	}
+	rec["filesystems"] = readFileSystems(mounts)
+	totalGB, usedGB, freeGB, usedPct := readStatfs("/")
 	rec["disk_total_gb"] = totalGB
 	rec["disk_used_gb"] = usedGB
 	rec["disk_free_gb"] = freeGB
 	rec["disk_used_pct"] = usedPct
 
-	if ds, err := readDiskstats(); err == nil {
+	if ds, dev, ok := readDiskCountersWithDevice(c.diskDevice); ok {
+		c.diskDevice = dev
+		rec["disk_device"] = dev
 		if c.hasDisk && dt > 0 {
-			dr := ds.sectorsRead - c.prevDisk.sectorsRead
-			dw := ds.sectorsWritten - c.prevDisk.sectorsWritten
-			rio := ds.readIOs - c.prevDisk.readIOs
-			wio := ds.writeIOs - c.prevDisk.writeIOs
-			dio := ds.ioMS - c.prevDisk.ioMS
+			dr := math.Max(0, ds.sectorsRead-c.prevDisk.sectorsRead)
+			dw := math.Max(0, ds.sectorsWritten-c.prevDisk.sectorsWritten)
+			rio := math.Max(0, ds.readIOs-c.prevDisk.readIOs)
+			wio := math.Max(0, ds.writeIOs-c.prevDisk.writeIOs)
+			dio := math.Max(0, ds.ioMS-c.prevDisk.ioMS)
 			rec["disk_read_mbps"] = round(dr*512/1048576/dt, 3)
 			rec["disk_write_mbps"] = round(dw*512/1048576/dt, 3)
 			rec["disk_read_iops"] = round(rio/dt, 1)
@@ -298,6 +562,26 @@ func (c *liveCollector) sample() map[string]any {
 		}
 		c.prevDisk = ds
 		c.hasDisk = true
+	}
+
+	if nc, ok := readNetCounters(); ok {
+		if c.hasNet && dt > 0 {
+			rec["net_rx_mbps"] = round(math.Max(0, nc.rxBytes-c.prevNet.rxBytes)/1048576/dt, 3)
+			rec["net_tx_mbps"] = round(math.Max(0, nc.txBytes-c.prevNet.txBytes)/1048576/dt, 3)
+			rec["net_rx_errors"] = math.Max(0, nc.rxErrors-c.prevNet.rxErrors)
+			rec["net_tx_errors"] = math.Max(0, nc.txErrors-c.prevNet.txErrors)
+			rec["net_rx_drops"] = math.Max(0, nc.rxDrops-c.prevNet.rxDrops)
+			rec["net_tx_drops"] = math.Max(0, nc.txDrops-c.prevNet.txDrops)
+		}
+		c.prevNet = nc
+		c.hasNet = true
+	}
+
+	if uptime, ok := readUptimeSeconds(); ok {
+		rec["uptime_s"] = round(uptime, 1)
+	}
+	if id := readBootID(); id != "" {
+		rec["boot_id"] = id
 	}
 
 	if rr, ok := readRAPL(); ok {

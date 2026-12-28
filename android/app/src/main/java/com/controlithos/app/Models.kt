@@ -22,6 +22,29 @@ data class ServerInfo(
     val cpus: Int,
     val memTotalMb: Double,
     val retentionDays: Int,
+    val peakEnabled: Boolean = true,
+    val peakStart: String = "02:50",
+    val peakEnd: String = "03:50",
+)
+
+data class TopProc(
+    val pid: Int,
+    val name: String,
+    val cpuPct: Double,
+    val memMb: Double,
+)
+
+data class TopMemProc(
+    val pid: Int,
+    val name: String,
+    val memMb: Double,
+)
+
+data class MonitorHealth(
+    val lastTs: String?,
+    val ageSeconds: Long,
+    val stale: Boolean,
+    val staleMinutes: Int,
 )
 
 data class LiveMetrics(
@@ -33,6 +56,7 @@ data class LiveMetrics(
     val memTotalMb: Double?,
     val memUsedPct: Double?,
     val swapUsedMb: Double?,
+    val swapPct: Double? = null,
     val diskUsedGb: Double?,
     val diskFreeGb: Double?,
     val diskUsedPct: Double?,
@@ -48,11 +72,21 @@ data class LiveMetrics(
     val mode: String,
     val serviceMemMb: Double? = null,
     val serviceCpuPct: Double? = null,
+    val serviceOomKills: Int? = null,
     val apiPredict: Int = 0,
     val apiTotal: Int = 0,
     val apiHealth: Int = 0,
     val apiScans: Int = 0,
+    val api4xx: Int = 0,
     val api5xx: Int = 0,
+    val netRxMbps: Double? = null,
+    val netTxMbps: Double? = null,
+    val netRxErrors: Double? = null,
+    val netTxErrors: Double? = null,
+    val uptimeS: Double? = null,
+    val bootId: String? = null,
+    val topCpu: List<TopProc> = emptyList(),
+    val topMem: List<TopMemProc> = emptyList(),
     val isLive: Boolean = true,
 ) {
     val maxTempC: Double?
@@ -67,13 +101,21 @@ data class HistoryPoint(
     val cpuMaxPct: Double,
     val memUsedMb: Double,
     val memUsedPct: Double,
+    val swapPct: Double,
+    val load1: Double,
     val diskFreeGb: Double?,
+    val diskReadMbps: Double,
     val diskWriteMbps: Double,
     val diskWriteMaxMbps: Double,
+    val diskUtilPct: Double,
     val diskUtilMaxPct: Double,
     val raplW: Double,
+    val netRxMbps: Double,
+    val netTxMbps: Double,
     val tempMaxC: Double?,
     val apiPredict: Int,
+    val api4xx: Int,
+    val api5xx: Int,
 )
 
 data class HistoryData(
@@ -129,6 +171,7 @@ data class StatusData(
     val activeAlerts: List<ActiveAlert>,
     val events: List<AlertEvent>,
     val pushEndpoints: Int,
+    val monitor: MonitorHealth? = null,
 )
 
 private fun JSONObject.dNum(key: String): Double? =
@@ -155,6 +198,41 @@ private fun JSONObject.numMap(key: String): Map<String, Double> {
     return out
 }
 
+private fun parseTopCpu(o: JSONObject): List<TopProc> {
+    val arr = o.optJSONArray("top_cpu") ?: return emptyList()
+    val out = mutableListOf<TopProc>()
+    for (i in 0 until arr.length()) {
+        val row = arr.optJSONArray(i) ?: continue
+        try {
+            out += TopProc(
+                pid = row.optInt(0),
+                name = row.optString(1, "?"),
+                cpuPct = row.optDouble(2, 0.0),
+                memMb = row.optDouble(3, 0.0),
+            )
+        } catch (_: Exception) {
+        }
+    }
+    return out
+}
+
+private fun parseTopMem(o: JSONObject): List<TopMemProc> {
+    val arr = o.optJSONArray("top_mem") ?: return emptyList()
+    val out = mutableListOf<TopMemProc>()
+    for (i in 0 until arr.length()) {
+        val row = arr.optJSONArray(i) ?: continue
+        try {
+            out += TopMemProc(
+                pid = row.optInt(0),
+                name = row.optString(1, "?"),
+                memMb = row.optDouble(2, 0.0),
+            )
+        } catch (_: Exception) {
+        }
+    }
+    return out
+}
+
 fun parseLive(o: JSONObject, fromMonitor: Boolean = false): LiveMetrics {
     val service = o.optJSONObject("service") ?: o.optJSONObject("beto")
     val api = o.optJSONObject("api")
@@ -167,6 +245,7 @@ fun parseLive(o: JSONObject, fromMonitor: Boolean = false): LiveMetrics {
         memTotalMb = o.dNum("mem_total_mb"),
         memUsedPct = o.dNum("mem_used_pct"),
         swapUsedMb = o.dNum("swap_used_mb"),
+        swapPct = o.dNum("swap_pct"),
         diskUsedGb = o.dNum("disk_used_gb"),
         diskFreeGb = o.dNum("disk_free_gb"),
         diskUsedPct = o.dNum("disk_used_pct"),
@@ -182,11 +261,21 @@ fun parseLive(o: JSONObject, fromMonitor: Boolean = false): LiveMetrics {
         mode = o.str("mode", "idle"),
         serviceMemMb = service?.dNum("mem_mb"),
         serviceCpuPct = service?.dNum("cpu_pct"),
+        serviceOomKills = service?.dInt("oom_kills"),
         apiPredict = api?.dInt("api_predict") ?: 0,
         apiTotal = api?.dInt("total") ?: 0,
         apiHealth = api?.dInt("health") ?: 0,
         apiScans = api?.dInt("scans") ?: 0,
+        api4xx = api?.dInt("api_4xx") ?: 0,
         api5xx = api?.dInt("api_5xx") ?: 0,
+        netRxMbps = o.dNum("net_rx_mbps"),
+        netTxMbps = o.dNum("net_tx_mbps"),
+        netRxErrors = o.dNum("net_rx_errors"),
+        netTxErrors = o.dNum("net_tx_errors"),
+        uptimeS = o.dNum("uptime_s"),
+        bootId = o.str("boot_id").takeIf { it.isNotBlank() },
+        topCpu = parseTopCpu(o),
+        topMem = parseTopMem(o),
         isLive = !fromMonitor,
     )
 }
@@ -202,6 +291,9 @@ fun parseInfo(o: JSONObject): ServerInfo = ServerInfo(
     cpus = o.optInt("cpus", 0),
     memTotalMb = o.dNum("mem_total_mb") ?: 0.0,
     retentionDays = o.optInt("retention_days", 35),
+    peakEnabled = o.optBoolean("peak_enabled", true),
+    peakStart = o.str("peak_start", "02:50"),
+    peakEnd = o.str("peak_end", "03:50"),
 )
 
 fun parseActiveAlerts(arr: JSONArray?): List<ActiveAlert> {
@@ -240,12 +332,23 @@ fun parseEvents(arr: JSONArray?): List<AlertEvent> {
     return out
 }
 
+fun parseMonitor(o: JSONObject?): MonitorHealth? {
+    if (o == null) return null
+    return MonitorHealth(
+        lastTs = if (o.has("last_ts") && !o.isNull("last_ts")) o.optString("last_ts") else null,
+        ageSeconds = o.optLong("age_seconds", 0),
+        stale = o.optBoolean("stale", false),
+        staleMinutes = o.optInt("stale_minutes", 5),
+    )
+}
+
 fun parseStatus(o: JSONObject): StatusData = StatusData(
     info = o.optJSONObject("server")?.let { parseInfo(it) },
     latest = o.optJSONObject("latest")?.let { parseLive(it, fromMonitor = true) },
     activeAlerts = parseActiveAlerts(o.optJSONArray("alerts")),
     events = parseEvents(o.optJSONArray("events")),
     pushEndpoints = o.optInt("push_endpoints", 0),
+    monitor = parseMonitor(o.optJSONObject("monitor")),
 )
 
 fun parseHistory(o: JSONObject): HistoryData {
@@ -259,13 +362,21 @@ fun parseHistory(o: JSONObject): HistoryData {
             cpuMaxPct = p.dNum("cpu_max_pct") ?: 0.0,
             memUsedMb = p.dNum("mem_used_mb") ?: 0.0,
             memUsedPct = p.dNum("mem_used_pct") ?: 0.0,
+            swapPct = p.dNum("swap_pct") ?: 0.0,
+            load1 = p.dNum("load1") ?: 0.0,
             diskFreeGb = p.dNum("disk_free_gb_min"),
+            diskReadMbps = p.dNum("disk_read_mbps") ?: 0.0,
             diskWriteMbps = p.dNum("disk_write_mbps") ?: 0.0,
             diskWriteMaxMbps = p.dNum("disk_write_max_mbps") ?: 0.0,
+            diskUtilPct = p.dNum("disk_util_pct") ?: 0.0,
             diskUtilMaxPct = p.dNum("disk_util_max_pct") ?: 0.0,
             raplW = p.dNum("rapl_w") ?: 0.0,
+            netRxMbps = p.dNum("net_rx_mbps") ?: 0.0,
+            netTxMbps = p.dNum("net_tx_mbps") ?: 0.0,
             tempMaxC = p.dNum("temp_max_c"),
             apiPredict = p.dInt("api_predict") ?: 0,
+            api4xx = p.dInt("api_4xx") ?: 0,
+            api5xx = p.dInt("api_5xx") ?: 0,
         )
     }
     return HistoryData(

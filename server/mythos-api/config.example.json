@@ -9,15 +9,25 @@
   "peak_enabled": true,
   "peak_start": "02:50",
   "peak_end": "03:50",
+  "disk_mounts": ["/"],
   "alerts": {
     "enabled": true,
     "temp_high_c": 85,
     "cpu_high_pct": 90,
     "mem_high_pct": 88,
+    "swap_high_pct": 80,
+    "load_high_per_cpu": 2.0,
+    "iowait_high_pct": 25,
     "disk_used_pct": 90,
     "disk_free_min_gb": 5,
+    "disk_util_high_pct": 95,
+    "fan_min_rpm": 0,
+    "battery_low_pct": 20,
+    "api_4xx_max": 10,
     "cooldown_minutes": 30,
     "notify_resolve": true,
-    "peak_summary": true
+    "peak_summary": true,
+    "sustained_samples": 1,
+    "stale_minutes": 5
   }
 }

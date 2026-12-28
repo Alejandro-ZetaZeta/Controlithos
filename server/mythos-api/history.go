@@ -33,6 +33,7 @@ type histAPIRecord struct {
 	Total   int `json:"total"`
 	Scans   int `json:"scans"`
 	OK      int `json:"api_ok"`
+	FourXX  int `json:"api_4xx"`
 	FiveXX  int `json:"api_5xx"`
 	Health  int `json:"health"`
 }
@@ -40,10 +41,12 @@ type histAPIRecord struct {
 type histRecord struct {
 	T, IoWaitPct, MemUsedMb, MemUsedPct, DiskUsedGb, DiskFreeGb float64
 	DiskReadMbps, DiskWriteMbps, DiskUtilPct, RaplW, TempMax    float64
+	SwapPct, Load1, NetRxMbps, NetTxMbps                        float64
 	Mode                                                        string
 	CpuPct                                                      float64
-	HasTemp                                                     bool
-	APIPredict, APITotal, APIScans, APIOK, API5xx, APIHealth    int
+	HasTemp, HasSwap, HasLoad, HasNet                           bool
+	APIPredict, APITotal, APIScans, APIOK, API4xx, API5xx       int
+	APIHealth                                                   int
 }
 
 type histRawRecord struct {
@@ -54,12 +57,16 @@ type histRawRecord struct {
 	IoWaitPct     *float64           `json:"iowait_pct"`
 	MemUsedMb     *float64           `json:"mem_used_mb"`
 	MemUsedPct    *float64           `json:"mem_used_pct"`
+	SwapPct       *float64           `json:"swap_pct"`
+	Load1         *float64           `json:"load1"`
 	DiskUsedGb    *float64           `json:"disk_used_gb"`
 	DiskFreeGb    *float64           `json:"disk_free_gb"`
 	DiskReadMbps  *float64           `json:"disk_read_mbps"`
 	DiskWriteMbps *float64           `json:"disk_write_mbps"`
 	DiskUtilPct   *float64           `json:"disk_util_pct"`
 	RaplW         *float64           `json:"rapl_w"`
+	NetRxMbps     *float64           `json:"net_rx_mbps"`
+	NetTxMbps     *float64           `json:"net_tx_mbps"`
 	TempsC        map[string]float64 `json:"temps_c"`
 	API           histAPIRecord      `json:"api"`
 }
@@ -97,8 +104,13 @@ func parseHistLine(line []byte) (histRecord, bool) {
 		MemUsedPct: val(raw.MemUsedPct), DiskUsedGb: val(raw.DiskUsedGb),
 		DiskFreeGb: val(raw.DiskFreeGb), DiskReadMbps: val(raw.DiskReadMbps),
 		DiskWriteMbps: val(raw.DiskWriteMbps), DiskUtilPct: val(raw.DiskUtilPct),
-		RaplW: val(raw.RaplW), APIPredict: raw.API.Predict, APITotal: raw.API.Total,
-		APIScans: raw.API.Scans, APIOK: raw.API.OK, API5xx: raw.API.FiveXX, APIHealth: raw.API.Health,
+		RaplW: val(raw.RaplW), SwapPct: val(raw.SwapPct), Load1: val(raw.Load1),
+		NetRxMbps: val(raw.NetRxMbps), NetTxMbps: val(raw.NetTxMbps),
+		HasSwap: raw.SwapPct != nil, HasLoad: raw.Load1 != nil,
+		HasNet:     raw.NetRxMbps != nil || raw.NetTxMbps != nil,
+		APIPredict: raw.API.Predict, APITotal: raw.API.Total,
+		APIScans: raw.API.Scans, APIOK: raw.API.OK, API4xx: raw.API.FourXX,
+		API5xx: raw.API.FiveXX, APIHealth: raw.API.Health,
 	}
 	for _, v := range raw.TempsC {
 		if !hr.HasTemp || v > hr.TempMax {
@@ -211,6 +223,13 @@ type bucketAgg struct {
 	cpuN, ioN                             int
 	memSum, memPctSum, memMax             float64
 	memN                                  int
+	swapSum, swapMax                      float64
+	swapN                                 int
+	loadSum, loadMax                      float64
+	loadN                                 int
+	netRxSum, netRxMax                    float64
+	netTxSum, netTxMax                    float64
+	netN                                  int
 	diskUsedSum, diskFreeMin              float64
 	diskN                                 int
 	rdSum, rdMax, wrSum, wrMax            float64
@@ -225,7 +244,7 @@ type bucketAgg struct {
 	fansSum                               map[string]float64
 	fansN                                 map[string]int
 	apiPredict, apiTotal, apiScans, apiOK int
-	api5xx, apiHealth                     int
+	api4xx, api5xx, apiHealth             int
 	peakCount                             int
 }
 
@@ -250,6 +269,31 @@ func (b *bucketAgg) addHist(r histRecord) {
 	b.memN++
 	if r.MemUsedMb > b.memMax {
 		b.memMax = r.MemUsedMb
+	}
+	if r.HasSwap {
+		b.swapSum += r.SwapPct
+		b.swapN++
+		if r.SwapPct > b.swapMax {
+			b.swapMax = r.SwapPct
+		}
+	}
+	if r.HasLoad {
+		b.loadSum += r.Load1
+		b.loadN++
+		if r.Load1 > b.loadMax {
+			b.loadMax = r.Load1
+		}
+	}
+	if r.HasNet {
+		b.netRxSum += r.NetRxMbps
+		b.netTxSum += r.NetTxMbps
+		b.netN++
+		if r.NetRxMbps > b.netRxMax {
+			b.netRxMax = r.NetRxMbps
+		}
+		if r.NetTxMbps > b.netTxMax {
+			b.netTxMax = r.NetTxMbps
+		}
 	}
 	b.diskUsedSum += r.DiskUsedGb
 	b.diskN++
@@ -286,6 +330,7 @@ func (b *bucketAgg) addHist(r histRecord) {
 	b.apiTotal += r.APITotal
 	b.apiScans += r.APIScans
 	b.apiOK += r.APIOK
+	b.api4xx += r.API4xx
 	b.api5xx += r.API5xx
 	b.apiHealth += r.APIHealth
 	if r.Mode == "peak" {
@@ -315,6 +360,33 @@ func (b *bucketAgg) add(rec map[string]any) {
 	}
 	if v, ok := fnum(rec, "mem_used_pct"); ok {
 		b.memPctSum += v
+	}
+	if v, ok := fnum(rec, "swap_pct"); ok {
+		b.swapSum += v
+		b.swapN++
+		if v > b.swapMax {
+			b.swapMax = v
+		}
+	}
+	if v, ok := fnum(rec, "load1"); ok {
+		b.loadSum += v
+		b.loadN++
+		if v > b.loadMax {
+			b.loadMax = v
+		}
+	}
+	rx, rxOK := fnum(rec, "net_rx_mbps")
+	tx, txOK := fnum(rec, "net_tx_mbps")
+	if rxOK || txOK {
+		b.netRxSum += rx
+		b.netTxSum += tx
+		b.netN++
+		if rx > b.netRxMax {
+			b.netRxMax = rx
+		}
+		if tx > b.netTxMax {
+			b.netTxMax = tx
+		}
 	}
 	if v, ok := fnum(rec, "disk_used_gb"); ok {
 		b.diskUsedSum += v
@@ -371,6 +443,7 @@ func (b *bucketAgg) add(rec map[string]any) {
 		b.apiTotal += inum(api, "total")
 		b.apiScans += inum(api, "scans")
 		b.apiOK += inum(api, "api_ok")
+		b.api4xx += inum(api, "api_4xx")
 		b.api5xx += inum(api, "api_5xx")
 		b.apiHealth += inum(api, "health")
 	}
@@ -406,6 +479,14 @@ func (b *bucketAgg) output() map[string]any {
 		"iowait_pct":  round(div(b.ioSum, b.ioN), 2),
 		"mem_used_mb": round(div(b.memSum, b.memN), 1), "mem_used_max_mb": round(b.memMax, 1),
 		"mem_used_pct":     round(div(b.memPctSum, b.n), 1),
+		"swap_pct":         round(div(b.swapSum, b.swapN), 1),
+		"swap_pct_max":     round(b.swapMax, 1),
+		"load1":            round(div(b.loadSum, b.loadN), 2),
+		"load1_max":        round(b.loadMax, 2),
+		"net_rx_mbps":      round(div(b.netRxSum, b.netN), 3),
+		"net_rx_max_mbps":  round(b.netRxMax, 3),
+		"net_tx_mbps":      round(div(b.netTxSum, b.netN), 3),
+		"net_tx_max_mbps":  round(b.netTxMax, 3),
 		"disk_used_gb":     round(div(b.diskUsedSum, b.diskN), 2),
 		"disk_free_gb_min": freeMin,
 		"disk_read_mbps":   round(div(b.rdSum, b.rdN), 3), "disk_read_max_mbps": round(b.rdMax, 3),
@@ -414,7 +495,8 @@ func (b *bucketAgg) output() map[string]any {
 		"rapl_w": round(div(b.raplSum, b.raplN), 2), "rapl_max_w": round(b.raplMax, 2),
 		"temps_c_max": b.tempsMax, "fans_rpm_avg": fansAvg,
 		"api_predict": b.apiPredict, "api_total": b.apiTotal,
-		"api_scans": b.apiScans, "api_ok": b.apiOK, "api_5xx": b.api5xx, "api_health": b.apiHealth,
+		"api_scans": b.apiScans, "api_ok": b.apiOK, "api_4xx": b.api4xx,
+		"api_5xx": b.api5xx, "api_health": b.apiHealth,
 	}
 	if b.hasTemp {
 		pt["temp_max_c"] = round(b.tempMax, 1)
@@ -549,8 +631,15 @@ func computePeaks(logDir, day string, now time.Time, startMin, endMin int) map[s
 		}
 	}
 	out["fans_rpm_avg"] = fansAvg
+	out["swap_pct_max"] = round(ag.swapMax, 1)
+	out["load1_max"] = round(ag.loadMax, 2)
+	out["net_rx_max_mbps"] = round(ag.netRxMax, 3)
+	out["net_tx_max_mbps"] = round(ag.netTxMax, 3)
 	out["api_predict"] = ag.apiPredict
 	out["api_total"] = ag.apiTotal
+	out["api_ok"] = ag.apiOK
+	out["api_4xx"] = ag.api4xx
+	out["api_5xx"] = ag.api5xx
 	out["api_health"] = ag.apiHealth
 	out["api_scans"] = ag.apiScans
 	sort.Slice(cpuTop, func(i, j int) bool { return cpuTop[i].cpu > cpuTop[j].cpu })

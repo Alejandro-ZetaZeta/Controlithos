@@ -14,6 +14,7 @@ import org.json.JSONObject
 object AlertNotifier {
     const val ALERT_CHANNEL = "controlithos_alertas"
     const val SERVICE_CHANNEL = "controlithos_servicio"
+    const val CONNECTION_CHANNEL = "controlithos_conexion"
     const val SERVICE_NOTIF_ID = 9001
 
     fun ensureChannels(context: Context) {
@@ -23,7 +24,7 @@ object AlertNotifier {
             "Alertas de servidores",
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "Temperatura, CPU, memoria, disco, API y resumen del pico de las 03:00"
+            description = "Temperatura, CPU, memoria, disco, red, batería, API y resumen del pico"
             enableVibration(true)
         }
         val service = NotificationChannel(
@@ -34,8 +35,42 @@ object AlertNotifier {
             description = "Conexión permanente para recibir alertas de tus servidores"
             setShowBadge(false)
         }
+        val connection = NotificationChannel(
+            CONNECTION_CHANNEL,
+            "Conexión con servidores",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = "Avisos cuando se pierde la conexión con un servidor"
+        }
         nm.createNotificationChannel(alerts)
         nm.createNotificationChannel(service)
+        nm.createNotificationChannel(connection)
+    }
+
+    private fun offlineNotifId(profileId: String): Int =
+        ("offline:" + profileId).hashCode() and 0x7fffffff
+
+    fun showServerOffline(context: Context, serverName: String, profileId: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        ensureChannels(context)
+        val builder = Notification.Builder(context, CONNECTION_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_controlithos)
+            .setContentTitle("Sin conexión con $serverName")
+            .setContentText("No se puede alcanzar el servidor; reintentando en segundo plano.")
+            .setStyle(Notification.BigTextStyle().bigText("No se puede alcanzar $serverName. Controlithos seguirá reintentando en segundo plano."))
+            .setContentIntent(openAppIntent(context))
+            .setOngoing(true)
+            .setCategory(Notification.CATEGORY_STATUS)
+            .setColor(android.graphics.Color.parseColor("#F27D72"))
+        context.getSystemService(NotificationManager::class.java).notify(offlineNotifId(profileId), builder.build())
+    }
+
+    fun clearServerOffline(context: Context, profileId: String) {
+        context.getSystemService(NotificationManager::class.java).cancel(offlineNotifId(profileId))
     }
 
     private fun openAppIntent(context: Context): PendingIntent {

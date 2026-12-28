@@ -9,15 +9,24 @@ import (
 )
 
 type AlertsConfig struct {
-	Enabled         bool    `json:"enabled"`
-	TempHighC       float64 `json:"temp_high_c"`
-	CPUHighPct      float64 `json:"cpu_high_pct"`
-	MemHighPct      float64 `json:"mem_high_pct"`
-	DiskUsedPct     float64 `json:"disk_used_pct"`
-	DiskFreeMinGB   float64 `json:"disk_free_min_gb"`
-	CooldownMinutes int     `json:"cooldown_minutes"`
-	NotifyResolve   bool    `json:"notify_resolve"`
-	PeakSummary     bool    `json:"peak_summary"`
+	Enabled          bool    `json:"enabled"`
+	TempHighC        float64 `json:"temp_high_c"`
+	CPUHighPct       float64 `json:"cpu_high_pct"`
+	MemHighPct       float64 `json:"mem_high_pct"`
+	SwapHighPct      float64 `json:"swap_high_pct"`
+	LoadHighPerCPU   float64 `json:"load_high_per_cpu"`
+	IoWaitHighPct    float64 `json:"iowait_high_pct"`
+	DiskUsedPct      float64 `json:"disk_used_pct"`
+	DiskFreeMinGB    float64 `json:"disk_free_min_gb"`
+	DiskUtilHighPct  float64 `json:"disk_util_high_pct"`
+	FanMinRPM        float64 `json:"fan_min_rpm"`
+	BatteryLowPct    float64 `json:"battery_low_pct"`
+	API4xxMax        int     `json:"api_4xx_max"`
+	CooldownMinutes  int     `json:"cooldown_minutes"`
+	NotifyResolve    bool    `json:"notify_resolve"`
+	PeakSummary      bool    `json:"peak_summary"`
+	SustainedSamples int     `json:"sustained_samples"`
+	StaleMinutes     int     `json:"stale_minutes"`
 }
 
 type Config struct {
@@ -31,6 +40,7 @@ type Config struct {
 	PeakEnabled   bool         `json:"peak_enabled"`
 	PeakStart     string       `json:"peak_start"`
 	PeakEnd       string       `json:"peak_end"`
+	DiskMounts    []string     `json:"disk_mounts"`
 	Alerts        AlertsConfig `json:"alerts"`
 }
 
@@ -44,16 +54,26 @@ func defaultConfig() Config {
 		PeakEnabled:   true,
 		PeakStart:     "02:50",
 		PeakEnd:       "03:50",
+		DiskMounts:    []string{"/"},
 		Alerts: AlertsConfig{
-			Enabled:         true,
-			TempHighC:       85,
-			CPUHighPct:      90,
-			MemHighPct:      88,
-			DiskUsedPct:     90,
-			DiskFreeMinGB:   5,
-			CooldownMinutes: 30,
-			NotifyResolve:   true,
-			PeakSummary:     true,
+			Enabled:          true,
+			TempHighC:        85,
+			CPUHighPct:       90,
+			MemHighPct:       88,
+			SwapHighPct:      80,
+			LoadHighPerCPU:   2.0,
+			IoWaitHighPct:    25,
+			DiskUsedPct:      90,
+			DiskFreeMinGB:    5,
+			DiskUtilHighPct:  95,
+			FanMinRPM:        0,
+			BatteryLowPct:    20,
+			API4xxMax:        10,
+			CooldownMinutes:  30,
+			NotifyResolve:    true,
+			PeakSummary:      true,
+			SustainedSamples: 1,
+			StaleMinutes:     5,
 		},
 	}
 }
@@ -99,6 +119,15 @@ func loadConfig(path string) (Config, error) {
 	}
 	if cfg.RetentionDays <= 0 {
 		cfg.RetentionDays = 35
+	}
+	if len(cfg.DiskMounts) == 0 {
+		cfg.DiskMounts = []string{"/"}
+	}
+	if cfg.Alerts.SustainedSamples < 1 {
+		cfg.Alerts.SustainedSamples = 1
+	}
+	if cfg.Alerts.StaleMinutes < 0 {
+		cfg.Alerts.StaleMinutes = 0
 	}
 	return cfg, nil
 }

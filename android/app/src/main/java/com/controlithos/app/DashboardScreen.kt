@@ -158,6 +158,7 @@ fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
         }
     }
 
+    val monitor = status?.monitor
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier
@@ -266,13 +267,27 @@ fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
                 }
             }
         }
+        if (monitor?.stale == true) {
+            item {
+                MythPanel(modifier = Modifier.fillMaxWidth(), accent = MythCoral) {
+                    Text("Monitor sin datos", style = MythBody.copy(color = MythCoral))
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "El colector no envía muestras desde hace ${monitor.ageSeconds / 60} min " +
+                            "(umbral ${monitor.staleMinutes} min). El servidor responde en vivo, pero el historial y las alertas no se actualizan.",
+                        style = MythSmall,
+                    )
+                }
+            }
+        }
 
         item { LiveHero(live, connected, connection) }
         item { ResourceGrid(live, status) }
         if (!live?.tempsC.isNullOrEmpty() || !live?.fansRpm.isNullOrEmpty()) {
             item { SensorsPanel(live) }
         }
-        item { PeaksPanel(peaks) }
+        item { TopProcessesPanel(status?.latest) }
+        item { PeaksPanel(peaks, status?.info) }
         item { AlertsPanel(alerts, status) }
         item {
             HistoryPanel(
@@ -294,7 +309,7 @@ fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
         }
         item {
             Text(
-                "En vivo cada 2 s solo con la app abierta · historial 35 días · alertas evaluadas en el servidor",
+                "En vivo cada 2 s solo con la app abierta · historial ${status?.info?.retentionDays ?: 35} días · alertas evaluadas en el servidor",
                 style = MythSmall.copy(fontSize = 11.sp),
                 modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
             )
@@ -386,19 +401,34 @@ private fun MetricTile(
     }
 }
 
+private fun formatUptime(seconds: Double?): String {
+    val s = seconds?.toLong() ?: return "n/d"
+    val d = s / 86400
+    val h = (s % 86400) / 3600
+    val m = (s % 3600) / 60
+    return if (d > 0) "${d}d ${h}h ${m}m" else "${h}h ${m}m"
+}
+
 @Composable
 private fun ResourceGrid(live: LiveMetrics?, status: StatusData?) {
     val latest = status?.latest
     val serviceMem = live?.serviceMemMb ?: latest?.serviceMemMb
     val serviceCpu = live?.serviceCpuPct ?: latest?.serviceCpuPct
+    val oomKills = latest?.serviceOomKills ?: live?.serviceOomKills
     val predict = latest?.apiPredict ?: live?.apiPredict ?: 0
     val health = latest?.apiHealth ?: live?.apiHealth ?: 0
-    val scans = latest?.apiScans ?: live?.apiScans ?: 0
+    val api4xx = latest?.api4xx ?: live?.api4xx ?: 0
+    val api5xx = latest?.api5xx ?: live?.api5xx ?: 0
+    val powerText = when (live?.acOnline) {
+        true -> "AC conectado"
+        false -> "Con batería"
+        null -> "Sin datos de AC"
+    }
     val cells = listOf(
         Triple(
             "RAM",
             "${fmt(live?.memUsedMb?.div(1024), 2)} GB",
-            "${fmt(live?.memUsedPct, 1, "%")} de ${fmt(live?.memTotalMb?.div(1024), 2)} GB · swap ${fmt(live?.swapUsedMb, 0, " MB")}",
+            "${fmt(live?.memUsedPct, 1, "%")} de ${fmt(live?.memTotalMb?.div(1024), 2)} GB · swap ${fmt(live?.swapPct, 0, "%")}",
         ),
         Triple(
             "Disco raíz",
@@ -416,19 +446,29 @@ private fun ResourceGrid(live: LiveMetrics?, status: StatusData?) {
             "carga ${fmt(live?.load1, 2)}",
         ),
         Triple(
+            "Red",
+            "↓ ${fmt(live?.netRxMbps, 2)} · ↑ ${fmt(live?.netTxMbps, 2)} MB/s",
+            "errores RX ${fmt(live?.netRxErrors, 0)} · TX ${fmt(live?.netTxErrors, 0)}",
+        ),
+        Triple(
+            "Uptime",
+            formatUptime(live?.uptimeS),
+            "desde el último arranque",
+        ),
+        Triple(
             "Contenedor",
             serviceMem?.let { "${fmt(it / 1024.0, 2)} GB" } ?: "n/d",
-            "cgroup · CPU ${fmt(serviceCpu, 1, "%")}",
+            "cgroup · CPU ${fmt(serviceCpu, 1, "%")}" + if ((oomKills ?: 0) > 0) " · OOM $oomKills" else "",
         ),
         Triple(
             "API del servicio",
             "$predict predict",
-            "último intervalo · health $health · scans $scans",
+            "4xx $api4xx · 5xx $api5xx · health $health",
         ),
         Triple(
             "Batería / AC",
             "${live?.battCapacity?.let { "$it%" } ?: "n/d"}",
-            "${if (live?.acOnline == true) "AC conectado" else "Batería"} · ${live?.battStatus ?: "n/d"}",
+            "$powerText · ${live?.battStatus ?: "n/d"}",
         ),
         Triple(
             "RAPL CPU",
@@ -494,12 +534,51 @@ private fun SensorsPanel(live: LiveMetrics?) {
 }
 
 @Composable
-private fun PeaksPanel(peaks: PeaksData?) {
+private fun TopProcessesPanel(latest: LiveMetrics?) {
+    val cpu = latest?.topCpu.orEmpty()
+    val mem = latest?.topMem.orEmpty()
+    if (cpu.isEmpty() && mem.isEmpty()) return
+    MythPanel(modifier = Modifier.fillMaxWidth()) {
+        Text("Procesos", style = MythSection)
+        Spacer(Modifier.height(3.dp))
+        Text("Top de la última muestra del colector", style = MythSmall)
+        Spacer(Modifier.height(8.dp))
+        if (cpu.isNotEmpty()) {
+            Text("CPU", style = MythSmall)
+            cpu.take(3).forEach { p ->
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${p.name} (${p.pid})", style = MythBody, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${fmt(p.cpuPct, 1, "%")} · ${fmt(p.memMb, 0, " MB")}", style = MythDataSmall.copy(color = MythCyan))
+                }
+            }
+        }
+        if (mem.isNotEmpty()) {
+            if (cpu.isNotEmpty()) Spacer(Modifier.height(6.dp))
+            Text("Memoria", style = MythSmall)
+            mem.take(3).forEach { p ->
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${p.name} (${p.pid})", style = MythBody, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(fmt(p.memMb, 0, " MB"), style = MythDataSmall.copy(color = MythSeafoam))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeaksPanel(peaks: PeaksData?, info: ServerInfo?) {
+    val peakStart = info?.peakStart ?: "02:50"
+    val peakEnd = info?.peakEnd ?: "03:50"
+    val peakDisabled = info?.peakEnabled == false
     MythPanel(modifier = Modifier.fillMaxWidth(), accent = MythAmber.copy(alpha = 0.45f)) {
-        Text("Pico de las 03:00", style = MythSection)
+        Text(if (peakDisabled) "Ventana pico desactivada" else "Pico $peakStart–$peakEnd", style = MythSection)
         Spacer(Modifier.height(4.dp))
         if (peaks == null || peaks.samples == 0) {
-            Text("Sin muestras en la ventana 02:50–03:50.", style = MythSmall)
+            Text(
+                if (peakDisabled) "La ventana pico está desactivada en el servidor."
+                else "Sin muestras en la ventana $peakStart–$peakEnd.",
+                style = MythSmall,
+            )
             return@MythPanel
         }
         Text("${peaks.date} · ${peaks.samples} muestras", style = MythSmall)
@@ -689,6 +768,22 @@ private fun HistoryPanel(
             )
         }
         ChartRow(
+            label = "RAM usada",
+            detail = "${fmt(pts.last().memUsedPct, 1, "%")} ahora · máx ${fmt(pts.maxOf { it.memUsedPct }, 1, "%")}",
+            values = pts.map { it.memUsedPct.toFloat() },
+            color = MythSeafoam,
+            onExpand = { onExpand("mem") },
+            animationKey = chartKey,
+        )
+        ChartRow(
+            label = "Carga (1 min)",
+            detail = "máx ${fmt(pts.maxOf { it.load1 }, 2)}",
+            values = pts.map { it.load1.toFloat() },
+            color = MythCyan,
+            onExpand = { onExpand("load") },
+            animationKey = chartKey,
+        )
+        ChartRow(
             label = "Escritura de disco",
             detail = "máx ${fmt(pts.maxOf { it.diskWriteMaxMbps }, 2, " MB/s")}",
             values = pts.map { it.diskWriteMbps.toFloat() },
@@ -696,8 +791,80 @@ private fun HistoryPanel(
             onExpand = { onExpand("write") },
             animationKey = chartKey,
         )
+        ChartRow(
+            label = "Lectura de disco",
+            detail = "máx ${fmt(pts.maxOf { it.diskReadMbps }, 2, " MB/s")}",
+            values = pts.map { it.diskReadMbps.toFloat() },
+            color = MythViolet,
+            onExpand = { onExpand("read") },
+            animationKey = chartKey,
+        )
+        val freeGbs = pts.mapNotNull { it.diskFreeGb?.toFloat() }
+        if (freeGbs.size >= 2) {
+            ChartRow(
+                label = "Disco libre",
+                detail = "mín ${fmt(pts.mapNotNull { it.diskFreeGb }.minOrNull(), 2, " GB")}",
+                values = freeGbs,
+                color = MythSeafoam,
+                onExpand = { onExpand("disk_free") },
+                animationKey = chartKey,
+            )
+        }
+        ChartRow(
+            label = "Utilización de disco",
+            detail = "máx ${fmt(pts.maxOf { it.diskUtilMaxPct }, 1, "%")}",
+            values = pts.map { it.diskUtilPct.toFloat() },
+            color = MythViolet,
+            onExpand = { onExpand("disk_util") },
+            animationKey = chartKey,
+        )
+        ChartRow(
+            label = "Potencia RAPL",
+            detail = "máx ${fmt(pts.maxOf { it.raplW }, 2, " W")}",
+            values = pts.map { it.raplW.toFloat() },
+            color = MythAmber,
+            onExpand = { onExpand("rapl") },
+            animationKey = chartKey,
+        )
+        ChartRow(
+            label = "Red recibida",
+            detail = "máx ${fmt(pts.maxOf { it.netRxMbps }, 3, " MB/s")}",
+            values = pts.map { it.netRxMbps.toFloat() },
+            color = MythCyan,
+            onExpand = { onExpand("net_rx") },
+            animationKey = chartKey,
+        )
+        ChartRow(
+            label = "Red enviada",
+            detail = "máx ${fmt(pts.maxOf { it.netTxMbps }, 3, " MB/s")}",
+            values = pts.map { it.netTxMbps.toFloat() },
+            color = MythViolet,
+            onExpand = { onExpand("net_tx") },
+            animationKey = chartKey,
+        )
+        if (pts.any { it.swapPct > 0.0 }) {
+            ChartRow(
+                label = "Swap",
+                detail = "máx ${fmt(pts.maxOf { it.swapPct }, 1, "%")}",
+                values = pts.map { it.swapPct.toFloat() },
+                color = MythViolet,
+                onExpand = { onExpand("swap") },
+                animationKey = chartKey,
+            )
+        }
+        val apiErrors = pts.map { (it.api4xx + it.api5xx).toFloat() }
+        if (apiErrors.any { it > 0f }) {
+            ChartRow(
+                label = "Errores API servicio",
+                detail = "4xx ${pts.sumOf { it.api4xx }} · 5xx ${pts.sumOf { it.api5xx }}",
+                values = apiErrors,
+                color = MythCoral,
+                onExpand = { onExpand("api_errors") },
+                animationKey = chartKey,
+            )
+        }
         Text(
-            "Bloques de ${history?.bucketSeconds ?: 0} s · ${pts.size} puntos · ventana ${history?.range ?: range}",
+            "Bloques de ${history?.bucketSeconds ?: 60} s · ${pts.size} puntos · ventana ${history?.range ?: range}",
             style = MythSmall.copy(fontSize = 11.sp),
         )
     }

@@ -62,7 +62,8 @@ func serverInfo(cfg Config) map[string]any {
 		"capabilities": map[string]bool{
 			"live_sse": true, "history": true, "peaks": true,
 			"alerts": true, "push": true, "push_provider": true,
-			"temperature": true, "ssh": false,
+			"temperature": true, "network": true, "watchdog": true,
+			"multi_filesystem": true, "ssh": false,
 		},
 	}
 }
@@ -196,10 +197,11 @@ type LiveHub struct {
 	subs    map[chan []byte]struct{}
 	running bool
 	stop    chan struct{}
+	cfg     Config
 }
 
-func NewLiveHub() *LiveHub {
-	return &LiveHub{subs: map[chan []byte]struct{}{}}
+func NewLiveHub(cfg Config) *LiveHub {
+	return &LiveHub{subs: map[chan []byte]struct{}{}, cfg: cfg}
 }
 
 func (h *LiveHub) Subscribe() (<-chan []byte, func()) {
@@ -228,7 +230,12 @@ func (h *LiveHub) Subscribe() (<-chan []byte, func()) {
 }
 
 func (h *LiveHub) run(stop chan struct{}) {
-	collector := &liveCollector{}
+	collector := &liveCollector{
+		peakEnabled:  h.cfg.PeakEnabled,
+		peakStartMin: h.cfg.PeakStartMin(),
+		peakEndMin:   h.cfg.PeakEndMin(),
+		mounts:       h.cfg.DiskMounts,
+	}
 	collector.sample() // línea base
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
@@ -269,7 +276,7 @@ type APIServer struct {
 
 func NewAPIServer(cfg Config, engine *AlertEngine, push *PushManager) *APIServer {
 	return &APIServer{
-		cfg: cfg, engine: engine, push: push, hub: NewLiveHub(),
+		cfg: cfg, engine: engine, push: push, hub: NewLiveHub(cfg),
 		info: serverInfo(cfg), started: time.Now(),
 	}
 }
@@ -320,13 +327,15 @@ func (s *APIServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "método no permitido"})
 		return
 	}
+	now := time.Now()
 	writeJSON(w, 200, map[string]any{
 		"server":         s.info,
 		"latest":         s.engine.Latest(),
 		"alerts":         s.engine.ActiveAlerts(),
 		"events":         s.engine.RecentEvents(20),
+		"monitor":        s.engine.MonitorHealth(now),
 		"push_endpoints": len(s.push.List()),
-		"now":            time.Now().Format(time.RFC3339),
+		"now":            now.Format(time.RFC3339),
 		"started":        s.started.Format(time.RFC3339),
 	})
 }

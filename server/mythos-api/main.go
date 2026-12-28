@@ -40,6 +40,7 @@ func main() {
 
 	go func() {
 		engine.TickPeakSummary(time.Now())
+		engine.TickWatchdog(time.Now())
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -48,6 +49,7 @@ func main() {
 				return
 			case now := <-ticker.C:
 				engine.TickPeakSummary(now)
+				engine.TickWatchdog(now)
 			}
 		}
 	}()

@@ -39,8 +39,11 @@ Environment=CONTROLITHOS_PEAK_INTERVAL=10
 Environment=CONTROLITHOS_PEAK_START=02:50
 Environment=CONTROLITHOS_PEAK_END=03:50
 Environment=CONTROLITHOS_RETENTION_DAYS=35
+Environment=CONTROLITHOS_DISK_MOUNTS=/
 Environment=CONTROLITHOS_SERVICE_PROCESS=backend.app.main:app
 ```
+
+`CONTROLITHOS_DISK_DEVICE` es opcional: por defecto el colector detecta el disco raíz (`nvme0n1`, `sda`, `vda`, `dm-0`, etc.) a partir de `/proc/self/mountinfo`. Si tu servidor tiene varios sistemas de archivos, separa los montajes con comas en `CONTROLITHOS_DISK_MOUNTS=/,/var,/home`.
 
 Activa el servicio:
 

@@ -4,15 +4,15 @@ Monitor autoalojado de servidores Linux con app Android propia. El servidor reco
 
 ## Funciones
 
-- **Servidor de métricas en Go** sin dependencias externas: API con token, SSE en vivo, historial agregado, picos de la ventana configurable, alertas y resumen de pico.
-- **Colector ligero en Python**: escribe JSONL cada 60 s en reposo y cada 10 s en la ventana pico (por defecto 02:50–03:50). Retención por defecto: 35 días. Incluye un colector opcional para un contenedor/servicio de interés.
+- **Servidor de métricas en Go** sin dependencias externas: API con token, SSE en vivo, historial agregado, picos de la ventana configurable, alertas con histéresis/recordatorios, watchdog de colector caído y resumen de pico.
+- **Colector ligero en Python**: escribe JSONL cada 60 s en reposo y cada 10 s en la ventana pico (por defecto 02:50–03:50). Retención por defecto: 35 días. Autodetecta discos NVMe/virtio/LVM, vigila varios montajes, red, swap, carga, uptime/reinicios y un contenedor/servicio opcional (incluidos OOM kills).
 - **App Android** en Kotlin + Jetpack Compose:
   - perfiles múltiples por servidor en SQLite local;
   - tokens cifrados con AES-256-GCM y clave aleatoria de AndroidKeyStore;
   - avatar GIF local por servidor;
-  - dashboard en vivo, sensores, historial y gráficas expandibles una por una;
+  - dashboard en vivo, sensores, procesos top, historial y gráficas expandibles (CPU, temperatura, RAM, carga, disco, RAPL, red, swap y errores de API);
   - tres temas: **Abismo** (predeterminado), **Cristal** (cristal líquido flotante) y **Aero** (Frutiger Aero);
-  - alertas nativas en segundo plano sin servicios de terceros;
+  - alertas nativas en segundo plano sin servicios de terceros, con aviso local si se pierde la conexión;
   - actualizaciones integradas desde GitHub Releases.
 
 ## Arquitectura

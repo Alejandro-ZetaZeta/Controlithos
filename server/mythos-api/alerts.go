@@ -557,6 +557,23 @@ func (e *AlertEngine) SubscribeEvents() (<-chan AlertEvent, func()) {
 	return ch, cancel
 }
 
+// IngestSecurity registra un evento de seguridad externo (por ejemplo AIDE) y lo
+// notifica por SSE y webhooks; no depende de umbrales ni de las horas de silencio.
+func (e *AlertEngine) IngestSecurity(key, severity, title, message string) AlertEvent {
+	ev := AlertEvent{
+		ID: makeEventID(), Ts: e.now().Format(time.RFC3339), Type: "security",
+		Key: key, Severity: severity, Title: title, Message: message,
+	}
+	e.mu.Lock()
+	e.appendEventLocked(ev)
+	cfg := e.cfg
+	e.mu.Unlock()
+	log.Printf("evento de seguridad %s: %s", key, title)
+	e.push.Broadcast(cfg.ServerID, cfg.ServerName, ev)
+	e.broadcastEvent(ev)
+	return ev
+}
+
 func sortedConditionKeys(m map[string]alertCondition) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {

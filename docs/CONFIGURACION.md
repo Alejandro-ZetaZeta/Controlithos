@@ -133,6 +133,7 @@ El resumen de pico incluye CPU promedio/máxima, escritura/lectura máxima, uso 
 | `GET /api/v1/peaks?date=YYYY-MM-DD` | Resumen de la ventana pico |
 | `GET /api/v1/alerts?limit=50` | Alertas y eventos |
 | `GET /api/v1/alerts/stream` | SSE de alertas en vivo para la app |
+| `POST /api/v1/alerts/security` | Ingesta de eventos de seguridad externos (p. ej. AIDE): `{"key":"aide","severity":"critical","title":"...","message":"..."}`; se guardan como `type: "security"`, se emiten por SSE y push, y no se silencian en horas de silencio |
 
 Todas excepto `/health` requieren `Authorization: Bearer <token>`.
 

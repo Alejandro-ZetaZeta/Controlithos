@@ -4,7 +4,7 @@ Monitor autoalojado de servidores Linux con app Android propia. El servidor reco
 
 ## Funciones
 
-- **Servidor de métricas en Go** sin dependencias externas: API con token, SSE en vivo, historial agregado con huecos marcados, picos de la ventana configurable, alertas con histéresis/recordatorios/horas de silencio, watchdog de colector caído, recarga de config con `SIGHUP` y resumen de pico.
+- **Servidor de métricas en Go** sin dependencias externas: API con token, SSE en vivo, historial agregado con huecos marcados, picos de la ventana configurable, alertas con histéresis/recordatorios/horas de silencio, watchdog de colector caído, recarga de config con `SIGHUP` y resumen de pico. Incluye ingesta autenticada de eventos de seguridad externos (`POST /api/v1/alerts/security`, p. ej. AIDE) que se notifican por SSE/push.
 - **Colector ligero en Python**: escribe JSONL cada 60 s en reposo y cada 10 s en la ventana pico (por defecto 02:50–03:50). Retención por defecto: 35 días. Autodetecta discos NVMe/virtio/LVM, vigila varios montajes, red, swap, carga, uptime/reinicios, unidades systemd fallidas y un contenedor/servicio opcional (incluidos OOM kills).
 - **App Android** en Kotlin + Jetpack Compose:
   - perfiles múltiples por servidor en SQLite local;

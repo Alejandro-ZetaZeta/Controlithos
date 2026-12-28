@@ -712,6 +712,87 @@ func TestUpdateConfigAndReloadEndpointAuth(t *testing.T) {
 	}
 }
 
+func TestSecurityAlertIngest(t *testing.T) {
+	e, cfg := newTestEngine(t)
+	e.cfg.Alerts.QuietStart, e.cfg.Alerts.QuietEnd = "23:00", "07:00"
+	e.nowFn = func() time.Time { return time.Date(2026, 12, 28, 4, 30, 0, 0, time.Local) }
+	api := NewAPIServer(cfg, e, e.push)
+	ch, cancel := e.SubscribeEvents()
+	defer cancel()
+
+	body := `{"key":"aide","severity":"critical","title":"AIDE: cambios detectados","message":"2 archivos modificados"}`
+
+	rr := httptest.NewRecorder()
+	api.Handler().ServeHTTP(rr, httptest.NewRequest("POST", "/api/v1/alerts/security", strings.NewReader(body)))
+	if rr.Code != 401 {
+		t.Fatalf("sin token status=%d, quiero 401", rr.Code)
+	}
+
+	req := httptest.NewRequest("POST", "/api/v1/alerts/security", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer x")
+	rr = httptest.NewRecorder()
+	api.Handler().ServeHTTP(rr, req)
+	if rr.Code != 201 {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var ev AlertEvent
+	if err := json.Unmarshal(rr.Body.Bytes(), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if ev.Type != "security" || ev.Key != "aide" || ev.Severity != "critical" || ev.ID == "" {
+		t.Fatalf("evento inesperado: %+v", ev)
+	}
+	select {
+	case got := <-ch:
+		if got.ID != ev.ID || got.Type != "security" {
+			t.Fatalf("evento SSE inesperado: %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("el evento de seguridad debe notificarse por SSE aunque sea hora de silencio")
+	}
+
+	raw, err := os.ReadFile(filepath.Join(cfg.StateDir, "alerts.jsonl"))
+	if err != nil || !strings.Contains(string(raw), `"type":"security"`) {
+		t.Fatalf("evento no persistido en alerts.jsonl: %v", err)
+	}
+	alReq := httptest.NewRequest("GET", "/api/v1/alerts?limit=5", nil)
+	alReq.Header.Set("Authorization", "Bearer x")
+	alRR := httptest.NewRecorder()
+	api.Handler().ServeHTTP(alRR, alReq)
+	var alerts struct {
+		Events []AlertEvent `json:"events"`
+	}
+	if err := json.Unmarshal(alRR.Body.Bytes(), &alerts); err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts.Events) == 0 || alerts.Events[0].ID != ev.ID || alerts.Events[0].Type != "security" {
+		t.Fatalf("evento no visible en /api/v1/alerts: %+v", alerts.Events)
+	}
+
+	for _, bad := range []string{
+		`{`,
+		`{"key":"","severity":"critical","title":"t","message":"m"}`,
+		`{"key":"aide","severity":"urgent","title":"t","message":"m"}`,
+		`{"key":"aide","severity":"critical","title":"","message":"m"}`,
+		`{"key":"aide","severity":"critical","title":"t","message":""}`,
+	} {
+		req := httptest.NewRequest("POST", "/api/v1/alerts/security", strings.NewReader(bad))
+		req.Header.Set("Authorization", "Bearer x")
+		rr := httptest.NewRecorder()
+		api.Handler().ServeHTTP(rr, req)
+		if rr.Code != 400 {
+			t.Errorf("payload %s -> %d, quiero 400", bad, rr.Code)
+		}
+	}
+	req = httptest.NewRequest("GET", "/api/v1/alerts/security", nil)
+	req.Header.Set("Authorization", "Bearer x")
+	rr = httptest.NewRecorder()
+	api.Handler().ServeHTTP(rr, req)
+	if rr.Code != 405 {
+		t.Fatalf("GET -> %d, quiero 405", rr.Code)
+	}
+}
+
 func ftoa(v int64) string {
 	return strconv.FormatInt(v, 10)
 }

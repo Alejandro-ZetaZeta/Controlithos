@@ -63,7 +63,7 @@ func serverInfo(cfg Config) map[string]any {
 		"timezone":             time.Now().Location().String(),
 		"capabilities": map[string]bool{
 			"live_sse": true, "history": true, "history_gaps": true, "peaks": true,
-			"alerts": true, "push": true, "push_provider": true,
+			"alerts": true, "push": true, "push_provider": true, "security_alerts": true,
 			"temperature": true, "network": true, "watchdog": true,
 			"multi_filesystem": true, "quiet_hours": true, "systemd": true,
 			"reload": true, "ssh": false,
@@ -350,6 +350,7 @@ func (s *APIServer) Handler() http.Handler {
 	mux.Handle("/api/v1/peaks", s.auth(http.HandlerFunc(s.handlePeaks)))
 	mux.Handle("/api/v1/alerts", s.auth(http.HandlerFunc(s.handleAlerts)))
 	mux.Handle("/api/v1/alerts/stream", s.auth(http.HandlerFunc(s.handleAlertsStream)))
+	mux.Handle("/api/v1/alerts/security", s.auth(http.HandlerFunc(s.handleSecurityAlert)))
 	mux.Handle("/api/v1/push/endpoint", s.auth(http.HandlerFunc(s.handlePushEndpoint)))
 	return mux
 }
@@ -505,6 +506,53 @@ func (s *APIServer) handleAlertsStream(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+type securityAlertRequest struct {
+	Key      string `json:"key"`
+	Severity string `json:"severity"`
+	Title    string `json:"title"`
+	Message  string `json:"message"`
+}
+
+func (s *APIServer) handleSecurityAlert(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "método no permitido"})
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8*1024)
+	var req securityAlertRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "json inválido"})
+		return
+	}
+	req.Key = strings.TrimSpace(req.Key)
+	req.Severity = strings.ToLower(strings.TrimSpace(req.Severity))
+	req.Title = strings.TrimSpace(req.Title)
+	req.Message = strings.TrimSpace(req.Message)
+	if req.Severity == "" {
+		req.Severity = "warning"
+	}
+	if req.Key == "" || len(req.Key) > 64 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "key obligatoria (máx. 64 bytes)"})
+		return
+	}
+	switch req.Severity {
+	case "info", "warning", "critical":
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "severity debe ser info, warning o critical"})
+		return
+	}
+	if req.Title == "" || len(req.Title) > 160 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "title obligatorio (máx. 160 bytes)"})
+		return
+	}
+	if req.Message == "" || len(req.Message) > 4000 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "message obligatorio (máx. 4000 bytes)"})
+		return
+	}
+	ev := s.engine.IngestSecurity(req.Key, req.Severity, req.Title, req.Message)
+	writeJSON(w, http.StatusCreated, ev)
 }
 
 func (s *APIServer) handlePushEndpoint(w http.ResponseWriter, r *http.Request) {

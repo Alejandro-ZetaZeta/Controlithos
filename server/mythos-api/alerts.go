@@ -385,6 +385,11 @@ func (e *AlertEngine) conditions(sample map[string]any) map[string]alertConditio
 		if len(units) > len(shown) {
 			msg += "…"
 		}
+		hint := "systemctl --failed --no-pager"
+		if len(shown) == 1 {
+			hint = "systemctl status " + shown[0] + " --no-pager"
+		}
+		msg += " · Revisa: " + hint
 		out["systemd_failed"] = alertCondition{
 			Key: "systemd_failed", Severity: "warning", Title: "Servicios systemd fallidos",
 			Message: msg, Value: float64(len(units)), Threshold: 0,

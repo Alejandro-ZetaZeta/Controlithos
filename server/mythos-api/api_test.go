@@ -638,6 +638,15 @@ func TestSystemdFailedAlert(t *testing.T) {
 	if !keys["systemd_failed"] {
 		t.Fatalf("falta alerta systemd_failed: %v", keys)
 	}
+	foundHint := false
+	for _, ev := range e.RecentEvents(10) {
+		if ev.Key == "systemd_failed" && strings.Contains(ev.Message, "systemctl --failed --no-pager") {
+			foundHint = true
+		}
+	}
+	if !foundHint {
+		t.Fatalf("la alerta systemd_failed debe indicar cómo revisar las unidades: %+v", e.RecentEvents(10))
+	}
 	sample["systemd_failed_units"] = []any{}
 	sample["t"] = float64(time.Now().Unix() + 60)
 	e.ProcessSample(sample)

@@ -4,13 +4,14 @@ Paquete: `com.controlithos.app` · Kotlin + Jetpack Compose · minSdk 28 · targ
 
 ## Estructura
 
-- `MainActivity.kt`: arranque, splash, tema global, navegación entre perfiles/ajustes y comprobación de actualizaciones.
+- `MainActivity.kt`: arranque, splash (animación de icono → título letra por letra → spinner solo si queda carga pendiente), tema global, navegación entre perfiles/ajustes y comprobación de actualizaciones.
 - `ProfileScreens.kt`: lista de servidores y formulario de alta.
-- `DashboardScreen.kt`: dashboard en vivo, red/uptime/systemd, sensores, procesos top, alertas (2 últimos eventos), pico con ventana configurable, aviso de monitor sin datos y gráficas (CPU, temperatura, RAM, disco, RAPL, red, swap y errores API) con huecos sin conectar.
+- `DashboardScreen.kt`: dashboard en vivo, red/uptime/systemd, sensores, procesos top, alertas (2 últimos eventos con acceso al historial), pico con ventana configurable, aviso de monitor sin datos y gráficas (CPU, temperatura, RAM, disco, RAPL, red, swap y errores API) con huecos sin conectar.
+- `AlertsHistory.kt`: visor a pantalla completa del historial de avisos/eventos del servidor (`/api/v1/alerts?limit=200`) con filtros Todos/Seguridad/Alertas, timestamp, severidad y mensaje completo.
 - `ExpandedChart.kt`: visor de gráfica expandida por métrica con rangos, ejes y estadísticas.
 - `SettingsScreen.kt`: temas, actualizaciones, segundo plano y datos.
 - `ProfileStore.kt`: SQLite (`controlithos.db`), cifrado de tokens con AndroidKeyStore, GIFs.
-- `AlertService.kt` / `AlertNotifier.kt`: alertas nativas en segundo plano por SSE.
+- `AlertService.kt` / `AlertNotifier.kt`: alertas nativas en segundo plano por SSE; icono pequeño monocromo `ic_stat_controlithos` (PNG mdpi–xxxhdpi) e icono grande de la app (`ic_launcher_foreground`).
 - `UpdateManager.kt`: consulta y descarga de releases de GitHub, instalación vía FileProvider.
 - `Theme.kt`: paletas y componentes de los tres temas (Abismo, Cristal, Aero).
 

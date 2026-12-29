@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.os.Build
 import org.json.JSONObject
 
@@ -16,6 +17,9 @@ object AlertNotifier {
     const val SERVICE_CHANNEL = "controlithos_servicio"
     const val CONNECTION_CHANNEL = "controlithos_conexion"
     const val SERVICE_NOTIF_ID = 9001
+
+    // Icono de la app para la notificacion desplegada; el pequeño (monocromo) es ic_stat_controlithos.
+    private fun appIcon(context: Context): Icon = Icon.createWithResource(context, R.mipmap.ic_launcher_foreground)
 
     fun ensureChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -59,6 +63,7 @@ object AlertNotifier {
         ensureChannels(context)
         val builder = Notification.Builder(context, CONNECTION_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_controlithos)
+            .setLargeIcon(appIcon(context))
             .setContentTitle("Sin conexión con $serverName")
             .setContentText("No se puede alcanzar el servidor; reintentando en segundo plano.")
             .setStyle(Notification.BigTextStyle().bigText("No se puede alcanzar $serverName. Controlithos seguirá reintentando en segundo plano."))
@@ -89,6 +94,7 @@ object AlertNotifier {
         ensureChannels(context)
         return Notification.Builder(context, SERVICE_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_controlithos)
+            .setLargeIcon(appIcon(context))
             .setContentTitle("Controlithos")
             .setContentText(text)
             .setContentIntent(openAppIntent(context))
@@ -116,6 +122,7 @@ object AlertNotifier {
         }
         val builder = Notification.Builder(context, ALERT_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_controlithos)
+            .setLargeIcon(appIcon(context))
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(Notification.BigTextStyle().bigText(message))

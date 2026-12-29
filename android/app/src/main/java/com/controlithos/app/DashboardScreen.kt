@@ -69,6 +69,7 @@ fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
     var historyLoading by remember { mutableStateOf(false) }
     var historyReload by remember { mutableStateOf(0) }
     var expandedMetric by remember { mutableStateOf<String?>(null) }
+    var showAlertsHistory by remember { mutableStateOf(false) }
 
     DisposableEffect(profile.id) {
         val active = AtomicBoolean(true)
@@ -288,7 +289,7 @@ fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
         }
         item { TopProcessesPanel(status?.latest) }
         item { PeaksPanel(peaks, status?.info) }
-        item { AlertsPanel(alerts, status) }
+        item { AlertsPanel(alerts, status, onShowHistory = { showAlertsHistory = true }) }
         item {
             HistoryPanel(
                 range = historyRange,
@@ -332,6 +333,12 @@ fun DashboardScreen(profile: ServerProfile, onBack: () -> Unit) {
             error = historyError,
             onRetry = { historyReload++ },
             onDismiss = { expandedMetric = null },
+        )
+    }
+    if (showAlertsHistory) {
+        AlertsHistoryDialog(
+            client = client,
+            onDismiss = { showAlertsHistory = false },
         )
     }
     }
@@ -618,14 +625,31 @@ private fun KeyValueRow(label: String, value: String, valueColor: Color = MythSe
 }
 
 @Composable
-private fun AlertsPanel(alerts: AlertsData?, status: StatusData?) {
+private fun AlertsPanel(alerts: AlertsData?, status: StatusData?, onShowHistory: () -> Unit = {}) {
     val active = alerts?.active ?: status?.activeAlerts ?: emptyList()
     val events = alerts?.events ?: status?.events ?: emptyList()
     MythPanel(
         modifier = Modifier.fillMaxWidth(),
         accent = if (active.isNotEmpty()) MythCoral.copy(alpha = 0.7f) else MythLine,
     ) {
-        Text("Alertas", style = MythSection)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Alertas", style = MythSection, modifier = Modifier.weight(1f))
+            Row(
+                modifier = Modifier
+                    .clickable { onShowHistory() }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Historial", style = MythSmall.copy(color = MythCyan, fontSize = 11.sp))
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    painter = painterResource(R.drawable.ic_expand),
+                    contentDescription = "Ver historial de avisos",
+                    tint = MythCyan,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
         Spacer(Modifier.height(3.dp))
         Text(
             "Nativas en segundo plano · el servidor evalúa y envía los eventos",

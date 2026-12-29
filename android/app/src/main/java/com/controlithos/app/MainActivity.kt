@@ -8,10 +8,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -29,13 +33,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
@@ -83,7 +87,25 @@ private fun ControlithosRoot() {
 }
 
 @Composable
-private fun SplashScreen() {
+private fun SplashScreen(ready: Boolean, onFinished: () -> Unit) {
+    val brand = "Controlithos"
+    val iconReveal = remember { Animatable(0f) }
+    val titleReveal = remember { Animatable(0f) }
+    val taglineReveal = remember { Animatable(0f) }
+    var animationDone by remember { mutableStateOf(false) }
+
+    // Orden: icono -> titulo letra por letra -> (spinner solo si aun falta cargar).
+    LaunchedEffect(Unit) {
+        iconReveal.animateTo(1f, animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing))
+        titleReveal.animateTo(1f, animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing))
+        taglineReveal.animateTo(1f, animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing))
+        animationDone = true
+    }
+
+    LaunchedEffect(animationDone, ready) {
+        if (animationDone && ready) onFinished()
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -98,24 +120,47 @@ private fun SplashScreen() {
             Image(
                 painter = painterResource(R.drawable.controlithos_logo),
                 contentDescription = "Controlithos",
-                modifier = Modifier.size(178.dp),
+                modifier = Modifier
+                    .size(178.dp)
+                    .graphicsLayer {
+                        alpha = iconReveal.value
+                        val scale = 0.82f + 0.18f * iconReveal.value
+                        scaleX = scale
+                        scaleY = scale
+                        translationY = (1f - iconReveal.value) * 18f
+                    },
             )
             Spacer(Modifier.height(22.dp))
-            Text("Controlithos", style = MythTitle.copy(fontSize = 34.sp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                brand.forEachIndexed { index, char ->
+                    val charProgress = ((titleReveal.value * brand.length) - index).coerceIn(0f, 1f)
+                    Text(
+                        text = char.toString(),
+                        style = MythTitle.copy(fontSize = 34.sp),
+                        modifier = Modifier.graphicsLayer {
+                            alpha = charProgress
+                            translationY = (1f - charProgress) * 26f
+                        },
+                    )
+                }
+            }
             Spacer(Modifier.height(4.dp))
             Text(
                 "Vigilancia de servidores",
                 style = MythSmall.copy(color = MythMuted),
                 textAlign = TextAlign.Center,
+                modifier = Modifier.graphicsLayer { alpha = taglineReveal.value },
             )
-            Spacer(Modifier.height(30.dp))
-            CircularProgressIndicator(
-                color = MythCyan,
-                strokeWidth = 2.5.dp,
-                modifier = Modifier.size(28.dp),
-            )
-            Spacer(Modifier.height(10.dp))
-            Text("Cargando perfiles…", style = MythSmall.copy(fontSize = 11.sp))
+            if (animationDone && !ready) {
+                Spacer(Modifier.height(30.dp))
+                CircularProgressIndicator(
+                    color = MythCyan,
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(28.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                Text("Cargando perfiles…", style = MythSmall.copy(fontSize = 11.sp))
+            }
         }
     }
 }
@@ -127,7 +172,7 @@ private fun ControlithosApp(
     onThemeChange: (String) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
-    var profiles by remember { mutableStateOf(store.loadAll()) }
+    var profiles by remember { mutableStateOf<List<ServerProfile>?>(null) }
     var selected by remember { mutableStateOf<ServerProfile?>(null) }
     var adding by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
@@ -135,8 +180,7 @@ private fun ControlithosApp(
     var latestRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
 
     LaunchedEffect(Unit) {
-        delay(1200)
-        showSplash = false
+        profiles = withContext(Dispatchers.IO) { store.loadAll() }
     }
 
     LaunchedEffect(showSplash) {
@@ -150,8 +194,12 @@ private fun ControlithosApp(
         }
     }
 
-    if (showSplash) {
-        SplashScreen()
+    val loadedProfiles = profiles
+    if (showSplash || loadedProfiles == null) {
+        SplashScreen(
+            ready = loadedProfiles != null,
+            onFinished = { showSplash = false },
+        )
         return
     }
 
@@ -184,7 +232,7 @@ private fun ControlithosApp(
             AddProfileScreen(
                 store = store,
                 onSave = { profile ->
-                    val updated = profiles + profile
+                    val updated = loadedProfiles + profile
                     store.saveAll(updated)
                     profiles = updated
                     adding = false
@@ -196,12 +244,12 @@ private fun ControlithosApp(
         }
         else -> {
             ProfileListScreen(
-                profiles = profiles,
+                profiles = loadedProfiles,
                 onOpen = { selected = it },
                 onAdd = { adding = true },
                 onDelete = { p ->
                     store.deleteAvatar(p.gifPath)
-                    val updated = profiles.filterNot { it.id == p.id }
+                    val updated = loadedProfiles.filterNot { it.id == p.id }
                     store.saveAll(updated)
                     profiles = updated
                     AlertService.reload(context)

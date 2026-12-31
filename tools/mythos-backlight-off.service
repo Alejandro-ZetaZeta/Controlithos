@@ -4,7 +4,9 @@ After=systemd-backlight@backlight:intel_backlight.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'echo 0 > /sys/class/backlight/intel_backlight/brightness'
+# i915 crea el backlight unos segundos después de arrancar: espera a que exista
+# y deja pasar el restaurado de systemd-backlight antes de apagarlo.
+ExecStart=/bin/sh -c 'p=/sys/class/backlight/intel_backlight/brightness; i=0; while [ ! -e "$p" ] && [ "$i" -lt 30 ]; do i=$((i+1)); sleep 1; done; sleep 1; if [ -w "$p" ]; then echo 0 > "$p"; else echo "backlight no disponible: $p" >&2; fi'
 RemainAfterExit=yes
 
 [Install]

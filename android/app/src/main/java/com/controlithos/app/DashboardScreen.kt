@@ -661,8 +661,12 @@ private fun AlertsPanel(alerts: AlertsData?, status: StatusData?, onShowHistory:
         } else {
             active.forEach { a ->
                 val col = if (a.severity == "critical") MythCoral else MythAmber
-                Text("${a.title} · ${fmt(a.value, 1)}", style = MythBody.copy(color = col))
-                Text(a.message, style = MythSmall)
+                AlertTextBlock(
+                    title = "${a.title} · ${fmt(a.value, 1)}",
+                    message = a.message,
+                    titleStyle = MythBody.copy(color = col),
+                    messageStyle = MythSmall,
+                )
                 Spacer(Modifier.height(6.dp))
             }
         }
@@ -676,8 +680,13 @@ private fun AlertsPanel(alerts: AlertsData?, status: StatusData?, onShowHistory:
                     "warning" -> MythAmber
                     else -> MythMuted
                 }
-                Text(ev.title, style = MythDataSmall.copy(color = col))
-                Text(ev.message, style = MythSmall.copy(fontSize = 11.sp), maxLines = 2)
+                AlertTextBlock(
+                    title = ev.title,
+                    message = ev.message,
+                    titleStyle = MythDataSmall.copy(color = col),
+                    messageStyle = MythSmall.copy(fontSize = 11.sp),
+                    messageMaxLines = 2,
+                )
                 Spacer(Modifier.height(4.dp))
             }
         }

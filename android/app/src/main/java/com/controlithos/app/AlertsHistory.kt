@@ -1,5 +1,6 @@
 package com.controlithos.app
 
+import android.content.ClipData
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
@@ -30,16 +32,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -70,6 +80,65 @@ private fun eventSeverityColor(severity: String): Color = when (severity) {
     "warning" -> MythAmber
     "info" -> MythMuted
     else -> MythCyan
+}
+
+@Composable
+internal fun CopyAlertChip(text: String, modifier: Modifier = Modifier) {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+    Text(
+        if (copied) "Copiado" else "Copiar",
+        style = MythSmall.copy(color = MythCyan, fontSize = 11.sp, fontWeight = FontWeight.Medium),
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable {
+                scope.launch {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("aviso", text)))
+                    copied = true
+                }
+            }
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+}
+
+@Composable
+internal fun AlertTextBlock(
+    title: String,
+    message: String,
+    titleStyle: TextStyle,
+    messageStyle: TextStyle,
+    modifier: Modifier = Modifier,
+    messageMaxLines: Int = Int.MAX_VALUE,
+) {
+    Column(modifier = modifier) {
+        SelectionContainer {
+            Column {
+                Text(title, style = titleStyle)
+                if (message.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        message,
+                        style = messageStyle,
+                        maxLines = messageMaxLines,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            CopyAlertChip(listOf(title, message).filter { it.isNotBlank() }.joinToString("\n"))
+        }
+    }
 }
 
 @Composable
@@ -251,14 +320,12 @@ fun AlertsHistoryDialog(
                                         )
                                     }
                                     Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        ev.title.ifBlank { eventTypeLabel(ev.type) },
-                                        style = MythBody.copy(color = col, fontWeight = FontWeight.SemiBold),
+                                    AlertTextBlock(
+                                        title = ev.title.ifBlank { eventTypeLabel(ev.type) },
+                                        message = ev.message,
+                                        titleStyle = MythBody.copy(color = col, fontWeight = FontWeight.SemiBold),
+                                        messageStyle = MythSmall.copy(fontSize = 12.sp, color = MythSeafoam),
                                     )
-                                    if (ev.message.isNotBlank()) {
-                                        Spacer(Modifier.height(3.dp))
-                                        Text(ev.message, style = MythSmall.copy(fontSize = 12.sp, color = MythSeafoam))
-                                    }
                                 }
                             }
                         }

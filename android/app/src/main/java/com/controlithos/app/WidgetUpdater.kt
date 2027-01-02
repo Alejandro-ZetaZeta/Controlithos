@@ -20,7 +20,7 @@ object WidgetUpdater {
     private const val CONNECT_TIMEOUT_MS = 3500
     private const val READ_TIMEOUT_MS = 3500
     private const val FETCH_WAIT_MS = 6500L
-    private const val RENDER_VERSION = 2
+    private const val RENDER_VERSION = 4
 
     fun providerClass(kind: String): Class<*> =
         if (kind == KIND_SQUARE) ServerSquareWidgetProvider::class.java else ServerWideWidgetProvider::class.java

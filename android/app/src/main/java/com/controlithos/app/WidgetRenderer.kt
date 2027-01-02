@@ -10,7 +10,7 @@ import android.widget.RemoteViews
 
 object WidgetRenderer {
     private const val FRAME_PX_WIDE = 144
-    private const val FRAME_PX_SQUARE = 120
+    private const val FRAME_PX_SQUARE = 144
 
     fun render(
         context: Context,

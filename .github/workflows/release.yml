@@ -94,6 +94,28 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle.properties
+            android/gradle/libs.versions.toml
+            android/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Cache Android SDK packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-37.0
+            /usr/local/lib/android/sdk/build-tools/36.0.0
+          key: android-sdk-${{ runner.os }}-platform-37.0-buildtools-36.0.0
+
+      - name: Cache Gradle configuration cache
+        uses: actions/cache@v4
+        with:
+          path: android/.gradle/configuration-cache
+          key: gradle-config-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle.properties', 'android/gradle/libs.versions.toml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-config-${{ runner.os }}-
 
       - name: Install Android platform and build-tools
         shell: bash

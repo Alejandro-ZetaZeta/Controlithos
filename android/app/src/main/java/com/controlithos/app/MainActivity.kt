@@ -201,6 +201,7 @@ private fun ControlithosApp(
     var profiles by remember { mutableStateOf<List<ServerProfile>?>(null) }
     var selected by remember { mutableStateOf<ServerProfile?>(null) }
     var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<ServerProfile?>(null) }
     var settingsOpen by remember { mutableStateOf(false) }
     var showSplash by rememberSaveable { mutableStateOf(true) }
     var latestRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
@@ -216,6 +217,7 @@ private fun ControlithosApp(
         if (target != null) {
             settingsOpen = false
             adding = false
+            editing = null
             selected = target
         }
         onOpenProfileConsumed()
@@ -241,8 +243,9 @@ private fun ControlithosApp(
         return
     }
 
-    BackHandler(enabled = selected != null || adding || settingsOpen) {
+    BackHandler(enabled = selected != null || adding || editing != null || settingsOpen) {
         when {
+            editing != null -> editing = null
             adding -> adding = false
             settingsOpen -> settingsOpen = false
             selected != null -> selected = null
@@ -267,8 +270,9 @@ private fun ControlithosApp(
             )
         }
         adding -> {
-            AddProfileScreen(
+            ProfileFormScreen(
                 store = store,
+                initial = null,
                 onSave = { profile ->
                     val updated = loadedProfiles + profile
                     store.saveAll(updated)
@@ -281,11 +285,33 @@ private fun ControlithosApp(
                 onCancel = { adding = false },
             )
         }
+        editing != null -> {
+            val current = editing!!
+            ProfileFormScreen(
+                store = store,
+                initial = current,
+                onSave = { updatedProfile ->
+                    val updated = loadedProfiles.map {
+                        if (it.id == updatedProfile.id) updatedProfile else it
+                    }
+                    store.saveAll(updated)
+                    profiles = updated
+                    editing = null
+                    AlertService.reload(context)
+                    WidgetUpdater.requestRedraw(context)
+                },
+                onCancel = { editing = null },
+            )
+        }
         else -> {
             ProfileListScreen(
                 profiles = loadedProfiles,
                 onOpen = { selected = it },
                 onAdd = { adding = true },
+                onEdit = {
+                    editing = it
+                    adding = false
+                },
                 onDelete = { p ->
                     store.deleteAvatar(p.gifPath)
                     val updated = loadedProfiles.filterNot { it.id == p.id }

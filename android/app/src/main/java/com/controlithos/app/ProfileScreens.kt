@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -39,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -78,6 +80,7 @@ fun ProfileListScreen(
     profiles: List<ServerProfile>,
     onOpen: (ServerProfile) -> Unit,
     onAdd: () -> Unit,
+    onEdit: (ServerProfile) -> Unit,
     onDelete: (ServerProfile) -> Unit,
     onSettings: () -> Unit,
     updateTag: String? = null,
@@ -223,6 +226,9 @@ fun ProfileListScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    IconButton(onClick = { onEdit(p) }) {
+                        Icon(Icons.Default.Edit, contentDescription = "Editar servidor", tint = MythCyan)
+                    }
                     IconButton(onClick = { pendingDelete = p }) {
                         Icon(Icons.Default.Delete, contentDescription = "Quitar servidor", tint = MythMuted)
                     }
@@ -257,22 +263,36 @@ fun ProfileListScreen(
 }
 
 @Composable
-fun AddProfileScreen(
+fun ProfileFormScreen(
     store: ProfileStore,
+    initial: ServerProfile?,
     onSave: (ServerProfile) -> Unit,
     onCancel: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf("") }
-    var baseUrl by remember { mutableStateOf("") }
-    var token by remember { mutableStateOf("") }
+    val editing = initial != null
+    val originalGif = remember(initial?.id) { initial?.gifPath }
+    var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "") }
+    var baseUrl by remember(initial?.id) { mutableStateOf(initial?.baseUrl ?: "") }
+    var token by remember(initial?.id) { mutableStateOf(initial?.token ?: "") }
     var showToken by remember { mutableStateOf(false) }
-    var gifPath by remember { mutableStateOf<String?>(null) }
+    var gifPath by remember(initial?.id) { mutableStateOf(initial?.gifPath) }
+    var tempGif by remember { mutableStateOf<String?>(null) }
+    var saved by remember { mutableStateOf(false) }
     var gifBusy by remember { mutableStateOf(false) }
     var formError by remember { mutableStateOf<String?>(null) }
     var testMessage by remember { mutableStateOf<String?>(null) }
     var testOk by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
+
+    // Si se sale sin guardar, se borra solo el GIF nuevo temporal; el original no se toca.
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!saved) {
+                tempGif?.let { store.deleteAvatar(it) }
+            }
+        }
+    }
 
     val gifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -281,7 +301,11 @@ fun AddProfileScreen(
                 formError = null
                 try {
                     val newPath = withContext(Dispatchers.IO) { store.copyAvatarFromUri(uri) }
-                    store.deleteAvatar(gifPath)
+                    val previousTemp = tempGif
+                    if (previousTemp != null && previousTemp != originalGif) {
+                        store.deleteAvatar(previousTemp)
+                    }
+                    tempGif = newPath
                     gifPath = newPath
                 } catch (e: Exception) {
                     formError = e.message ?: "No se pudo cargar el GIF"
@@ -304,10 +328,14 @@ fun AddProfileScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = MythCyan)
             }
             Spacer(Modifier.width(4.dp))
-            Text("Nuevo servidor", style = MythTitle)
+            Text(if (editing) "Editar servidor" else "Nuevo servidor", style = MythTitle)
         }
         Spacer(Modifier.height(4.dp))
-        Text("Conéctate por Tailscale. El token se guarda cifrado en el teléfono.", style = MythSmall)
+        Text(
+            if (editing) "Cambia el GIF, el nombre o la conexión sin borrar el perfil."
+            else "Conéctate por Tailscale. El token se guarda cifrado en el teléfono.",
+            style = MythSmall,
+        )
         Spacer(Modifier.height(18.dp))
 
         MythPanel(modifier = Modifier.fillMaxWidth()) {
@@ -322,11 +350,22 @@ fun AddProfileScreen(
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, tint = MythCyan, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (gifBusy) "Cargando…" else "Elegir GIF del perfil", style = MythSmall.copy(color = MythCyan))
+                        Text(
+                            when {
+                                gifBusy -> "Cargando…"
+                                gifPath != null -> "Cambiar GIF del perfil"
+                                else -> "Elegir GIF del perfil"
+                            },
+                            style = MythSmall.copy(color = MythCyan),
+                        )
                     }
                     if (gifPath != null) {
                         TextButton(onClick = {
-                            store.deleteAvatar(gifPath)
+                            val pending = tempGif
+                            if (pending != null && pending != originalGif) {
+                                store.deleteAvatar(pending)
+                            }
+                            tempGif = null
                             gifPath = null
                         }) {
                             Icon(Icons.Default.Close, contentDescription = null, tint = MythMuted, modifier = Modifier.size(16.dp))
@@ -437,13 +476,19 @@ fun AddProfileScreen(
                         formError = "Falta el token"
                         return@MythPrimaryButton
                     }
+                    val finalGif = gifPath
+                    if (originalGif != null && originalGif != finalGif) {
+                        store.deleteAvatar(originalGif)
+                    }
+                    saved = true
+                    tempGif = null
                     onSave(
                         ServerProfile(
-                            id = UUID.randomUUID().toString(),
+                            id = initial?.id ?: UUID.randomUUID().toString(),
                             name = name.trim().ifBlank { "Servidor" },
                             baseUrl = url,
                             token = tok,
-                            gifPath = gifPath,
+                            gifPath = finalGif,
                         )
                     )
                 },
@@ -451,7 +496,7 @@ fun AddProfileScreen(
             ) {
                 Icon(Icons.Default.Check, contentDescription = null, tint = MythOnAccent, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Guardar", style = MythBody.copy(color = MythOnAccent, fontWeight = FontWeight.SemiBold))
+                Text(if (editing) "Guardar cambios" else "Guardar", style = MythBody.copy(color = MythOnAccent, fontWeight = FontWeight.SemiBold))
             }
         }
     }

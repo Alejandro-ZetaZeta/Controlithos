@@ -10,6 +10,7 @@ Monitor autoalojado de servidores Linux con app Android propia. El servidor reco
   - perfiles múltiples por servidor en SQLite local;
   - tokens cifrados con AES-256-GCM y clave aleatoria de AndroidKeyStore;
   - avatar GIF local por servidor;
+  - widgets de pantalla de inicio asignados a un servidor: **ancho completo** (GIF, CPU, RAM, disco, red, temperatura y carga) y **cuadrado** (GIF, CPU y RAM), con animación del GIF por fotogramas y refresco periódico;
   - dashboard en vivo, sensores, procesos top, historial y gráficas expandibles (CPU, temperatura, RAM, disco, RAPL, red, swap y errores de API);
   - tres temas: **Abismo** (predeterminado), **Cristal** (cristal líquido flotante) y **Aero** (Frutiger Aero);
   - alertas nativas en segundo plano sin servicios de terceros, con aviso local si se pierde la conexión;
@@ -148,6 +149,7 @@ El repositorio debe ser público para que la app consulte `releases/latest` sin 
 ## Datos en el teléfono
 
 - **SQLite** (`controlithos.db`): perfiles de servidores y ajustes (tema).
+- **SharedPreferences de widgets** (`controlithos_widgets`): servidor asignado a cada widget y última muestra cacheada para pintar el widget al instante.
 - **AndroidKeyStore**: clave AES-256 aleatoria para cifrar los tokens; no hay contraseñas fijas en el código.
 - **Archivos privados**: GIFs de perfil.
 - El historial y las alertas viven en el servidor.

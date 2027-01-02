@@ -76,6 +76,24 @@ class AlertService : Service() {
         val profiles = ProfileStore(applicationContext).loadAll()
             .filter { it.baseUrl.isNotBlank() && it.token.isNotBlank() }
         updateServiceNotification()
+        Thread {
+            while (generation.get() == gen && !Thread.currentThread().isInterrupted) {
+                try {
+                    WidgetUpdater.refreshAllBlocking(applicationContext, forceFull = false)
+                } catch (e: Exception) {
+                    Log.w(TAG, "No se pudieron actualizar los widgets: ${e.message}")
+                }
+                try {
+                    Thread.sleep(60_000)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+        }.apply {
+            isDaemon = true
+            name = "controlithos-widgets"
+            start()
+        }
         for (p in profiles) {
             Thread {
                 val client = ApiClient(p.baseUrl, p.token)

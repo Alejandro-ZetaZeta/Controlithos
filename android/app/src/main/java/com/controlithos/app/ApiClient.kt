@@ -14,13 +14,13 @@ class ApiClient(private val baseUrl: String, private val token: String) {
 
     fun normalizedBaseUrl(): String = baseUrl.trim().trimEnd('/')
 
-    private fun open(path: String, readTimeoutMs: Int): HttpURLConnection {
+    private fun open(path: String, readTimeoutMs: Int, connectTimeoutMs: Int = 6000): HttpURLConnection {
         val url = URL(normalizedBaseUrl() + path)
         if (url.protocol != "https") {
             throw ApiException("La URL debe usar https:// (Tailscale)")
         }
         val conn = url.openConnection() as HttpURLConnection
-        conn.connectTimeout = 6000
+        conn.connectTimeout = connectTimeoutMs
         conn.readTimeout = readTimeoutMs
         conn.setRequestProperty("Authorization", "Bearer $token")
         conn.setRequestProperty("Accept", "application/json")
@@ -28,8 +28,8 @@ class ApiClient(private val baseUrl: String, private val token: String) {
         return conn
     }
 
-    fun getObject(path: String, readTimeoutMs: Int = 8000): JSONObject {
-        val conn = open(path, readTimeoutMs)
+    fun getObject(path: String, readTimeoutMs: Int = 8000, connectTimeoutMs: Int = 6000): JSONObject {
+        val conn = open(path, readTimeoutMs, connectTimeoutMs)
         try {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream

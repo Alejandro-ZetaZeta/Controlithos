@@ -1,6 +1,7 @@
 ﻿package com.controlithos.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -43,30 +44,50 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private val pendingProfileId = mutableStateOf<String?>(null)
+
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) AlertService.reload(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingProfileId.value = intent?.getStringExtra(EXTRA_PROFILE_ID)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         setContent {
-            ControlithosRoot()
+            ControlithosRoot(
+                openProfileId = pendingProfileId.value,
+                onOpenProfileConsumed = { pendingProfileId.value = null },
+            )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val id = intent.getStringExtra(EXTRA_PROFILE_ID) ?: return
+        pendingProfileId.value = id
     }
 
     override fun onStart() {
         super.onStart()
         AlertService.start(this)
     }
+
+    companion object {
+        const val EXTRA_PROFILE_ID = "com.controlithos.app.extra.PROFILE_ID"
+    }
 }
 
 @Composable
-private fun ControlithosRoot() {
+private fun ControlithosRoot(
+    openProfileId: String? = null,
+    onOpenProfileConsumed: () -> Unit = {},
+) {
     val context = LocalContext.current.applicationContext
     val store = remember { ProfileStore(context) }
     var themeKey by remember { mutableStateOf(store.getSetting("theme", AppTheme.ABYSS.key)) }
@@ -77,9 +98,12 @@ private fun ControlithosRoot() {
             ControlithosApp(
                 store = store,
                 themeKey = themeKey,
+                openProfileId = openProfileId,
+                onOpenProfileConsumed = onOpenProfileConsumed,
                 onThemeChange = { key ->
                     store.setSetting("theme", key)
                     themeKey = key
+                    WidgetUpdater.requestRedraw(context)
                 },
             )
         }
@@ -97,8 +121,8 @@ private fun SplashScreen(ready: Boolean, onFinished: () -> Unit) {
     // Orden: icono -> titulo letra por letra -> (spinner solo si aun falta cargar).
     LaunchedEffect(Unit) {
         iconReveal.animateTo(1f, animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing))
-        titleReveal.animateTo(1f, animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing))
-        taglineReveal.animateTo(1f, animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing))
+        titleReveal.animateTo(1f, animationSpec = tween(durationMillis = 920, easing = FastOutSlowInEasing))
+        taglineReveal.animateTo(1f, animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing))
         animationDone = true
     }
 
@@ -169,6 +193,8 @@ private fun SplashScreen(ready: Boolean, onFinished: () -> Unit) {
 private fun ControlithosApp(
     store: ProfileStore,
     themeKey: String,
+    openProfileId: String?,
+    onOpenProfileConsumed: () -> Unit,
     onThemeChange: (String) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -181,6 +207,18 @@ private fun ControlithosApp(
 
     LaunchedEffect(Unit) {
         profiles = withContext(Dispatchers.IO) { store.loadAll() }
+    }
+
+    LaunchedEffect(profiles, openProfileId) {
+        val id = openProfileId ?: return@LaunchedEffect
+        val loaded = profiles ?: return@LaunchedEffect
+        val target = loaded.firstOrNull { it.id == id }
+        if (target != null) {
+            settingsOpen = false
+            adding = false
+            selected = target
+        }
+        onOpenProfileConsumed()
     }
 
     LaunchedEffect(showSplash) {
@@ -238,6 +276,7 @@ private fun ControlithosApp(
                     adding = false
                     selected = profile
                     AlertService.reload(context)
+                    WidgetUpdater.requestRefresh(context)
                 },
                 onCancel = { adding = false },
             )
@@ -253,6 +292,7 @@ private fun ControlithosApp(
                     store.saveAll(updated)
                     profiles = updated
                     AlertService.reload(context)
+                    WidgetUpdater.requestRedraw(context)
                 },
                 onSettings = { settingsOpen = true },
                 updateTag = latestRelease?.tag,

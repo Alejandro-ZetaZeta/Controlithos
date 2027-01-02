@@ -20,6 +20,7 @@ object WidgetUpdater {
     private const val CONNECT_TIMEOUT_MS = 3500
     private const val READ_TIMEOUT_MS = 3500
     private const val FETCH_WAIT_MS = 6500L
+    private const val RENDER_VERSION = 2
 
     fun providerClass(kind: String): Class<*> =
         if (kind == KIND_SQUARE) ServerSquareWidgetProvider::class.java else ServerWideWidgetProvider::class.java
@@ -148,7 +149,7 @@ object WidgetUpdater {
         forceFull: Boolean,
     ) {
         if (profile == null) {
-            val marker = "missing|${binding.kind}|${theme.key}"
+            val marker = "v$RENDER_VERSION|missing|${binding.kind}|${theme.key}"
             val full = forceFull || WidgetStore.marker(context, binding.id) != marker
             val views = WidgetRenderer.render(context, null, binding.kind, theme, null, full, binding.id)
             if (full) {
@@ -177,6 +178,7 @@ object WidgetUpdater {
         theme: WidgetTheme,
         snap: WidgetSnapshot,
     ): String = buildString {
+        append('v').append(RENDER_VERSION).append('|')
         append(profile.id).append('|')
         append(kind).append('|')
         append(theme.key).append('|')

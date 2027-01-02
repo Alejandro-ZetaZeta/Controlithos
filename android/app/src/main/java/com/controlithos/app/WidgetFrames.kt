@@ -15,9 +15,14 @@ data class WidgetFrameSet(
 )
 
 object WidgetFrames {
-    private const val FRAME_COUNT = 8
+    private const val TARGET_FRAME_MS = 35
+    private const val MIN_FRAMES = 12
+    private const val MAX_FRAMES = 48
 
-    private val cache = object : LruCache<String, WidgetFrameSet>(8) {}
+    private val cache = object : LruCache<String, WidgetFrameSet>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: WidgetFrameSet): Int =
+            value.frames.sumOf { it.allocationByteCount }.coerceAtLeast(1)
+    }
 
     @Synchronized
     fun frames(
@@ -54,15 +59,17 @@ object WidgetFrames {
             val w = movie.width()
             val h = movie.height()
             if (w <= 0 || h <= 0) return null
-            val duration = movie.duration().takeIf { it > 0 } ?: 600
+            val duration = movie.duration().takeIf { it > 0 } ?: 800
+            val count = ((duration + TARGET_FRAME_MS - 1) / TARGET_FRAME_MS)
+                .coerceIn(MIN_FRAMES, MAX_FRAMES)
             val scale = maxOf(sizePx.toFloat() / w, sizePx.toFloat() / h)
             val dw = w * scale
             val dh = h * scale
             val dx = (sizePx - dw) / 2f
             val dy = (sizePx - dh) / 2f
-            val frames = ArrayList<Bitmap>(FRAME_COUNT)
-            for (i in 0 until FRAME_COUNT) {
-                movie.setTime((duration.toLong() * i / FRAME_COUNT).toInt())
+            val frames = ArrayList<Bitmap>(count)
+            for (i in 0 until count) {
+                movie.setTime((duration.toLong() * i / count).toInt())
                 val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bmp)
                 canvas.translate(dx, dy)
@@ -70,7 +77,7 @@ object WidgetFrames {
                 movie.draw(canvas, 0f, 0f)
                 frames += bmp
             }
-            val interval = (duration / FRAME_COUNT).coerceIn(70, 600)
+            val interval = (duration / count).coerceAtLeast(25)
             WidgetFrameSet(frames, interval)
         } catch (_: Throwable) {
             null

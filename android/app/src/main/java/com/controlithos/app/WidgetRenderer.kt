@@ -7,13 +7,10 @@ import android.content.Intent
 import android.net.Uri
 import android.view.View
 import android.widget.RemoteViews
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 object WidgetRenderer {
     private const val FRAME_PX_WIDE = 144
-    private const val FRAME_PX_SQUARE = 104
+    private const val FRAME_PX_SQUARE = 120
 
     fun render(
         context: Context,
@@ -60,17 +57,15 @@ object WidgetRenderer {
         views.setInt(R.id.widget_cpu_tile, "setBackgroundResource", theme.tileRes)
         views.setInt(R.id.widget_ram_tile, "setBackgroundResource", theme.tileRes)
         if (kind == WidgetUpdater.KIND_WIDE) {
-            views.setTextColor(R.id.widget_cpu_sub, theme.muted)
-            views.setTextColor(R.id.widget_ram_sub, theme.muted)
             for (id in intArrayOf(
+                R.id.widget_cpu_sub,
+                R.id.widget_ram_sub,
                 R.id.widget_disk_label,
                 R.id.widget_net_label,
                 R.id.widget_temp_label,
-                R.id.widget_load_label,
                 R.id.widget_disk_sub,
                 R.id.widget_net_sub,
                 R.id.widget_temp_sub,
-                R.id.widget_load_sub,
             )) {
                 views.setTextColor(id, theme.muted)
             }
@@ -78,7 +73,6 @@ object WidgetRenderer {
                 R.id.widget_disk_value,
                 R.id.widget_net_value,
                 R.id.widget_temp_value,
-                R.id.widget_load_value,
             )) {
                 views.setTextColor(id, theme.text)
             }
@@ -86,7 +80,6 @@ object WidgetRenderer {
                 R.id.widget_disk_tile,
                 R.id.widget_net_tile,
                 R.id.widget_temp_tile,
-                R.id.widget_load_tile,
             )) {
                 views.setInt(id, "setBackgroundResource", theme.tileRes)
             }
@@ -106,15 +99,10 @@ object WidgetRenderer {
     ) {
         val latest = snap.status?.latest
         val online = snap.online
-        val time = if (snap.updatedAt > 0) {
-            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(snap.updatedAt))
-        } else {
-            null
-        }
         val statusText = when {
-            online -> if (wide && time != null) "● En vivo · $time" else "● En vivo"
+            online -> "● En vivo"
             snap.loading -> "● Cargando…"
-            else -> if (wide && time != null) "● Sin conexión · $time" else "● Sin conexión"
+            else -> "● Sin conexión"
         }
         val statusColor = when {
             online -> theme.accent
@@ -195,17 +183,13 @@ object WidgetRenderer {
                 temp >= 75.0 -> theme.amber
                 else -> theme.text
             }
-            views.setTextViewText(R.id.widget_temp_value, temp?.let { fmt(it, 1, " °C") } ?: "n/d")
+            views.setTextViewText(R.id.widget_temp_value, temp?.let { fmt(it, 1, "°C") } ?: "n/d")
             views.setTextColor(R.id.widget_temp_value, tempColor)
             val fan = latest?.maxFanRpm
             views.setTextViewText(
                 R.id.widget_temp_sub,
-                if (fan != null) "vent. ${fmt(fan, 0, " rpm")}" else "máx. sensores",
+                if (fan != null) fmt(fan, 0, " rpm") else "sin fan",
             )
-
-            views.setTextViewText(R.id.widget_load_value, fmt(latest?.load1, 2))
-            views.setTextColor(R.id.widget_load_value, valueColor)
-            views.setTextViewText(R.id.widget_load_sub, "swap ${fmt(latest?.swapPct, 0, "%")}")
         }
 
         if (full) {
@@ -221,8 +205,9 @@ object WidgetRenderer {
             val ringRes = if (online) R.drawable.widget_ring_on else R.drawable.widget_ring_off
             for (bmp in frameSet.frames) {
                 val frame = RemoteViews(context.packageName, R.layout.widget_avatar_frame)
-                frame.setInt(R.id.widget_avatar_frame, "setBackgroundResource", ringRes)
+                frame.setInt(R.id.widget_avatar_frame, "setBackgroundResource", theme.avatarBgRes)
                 frame.setBoolean(R.id.widget_avatar_frame, "setClipToOutline", true)
+                frame.setInt(R.id.widget_avatar_ring, "setBackgroundResource", ringRes)
                 frame.setImageViewBitmap(R.id.widget_avatar_image, bmp)
                 views.addView(R.id.widget_avatar, frame)
             }
@@ -258,9 +243,6 @@ object WidgetRenderer {
             views.setTextViewText(R.id.widget_temp_value, "—")
             views.setTextColor(R.id.widget_temp_value, theme.muted)
             views.setTextViewText(R.id.widget_temp_sub, "—")
-            views.setTextViewText(R.id.widget_load_value, "—")
-            views.setTextColor(R.id.widget_load_value, theme.muted)
-            views.setTextViewText(R.id.widget_load_sub, "—")
         }
         val configClass = if (wide) WideWidgetConfigActivity::class.java else SquareWidgetConfigActivity::class.java
         val configIntent = Intent(context, configClass).apply {
@@ -286,8 +268,9 @@ object WidgetRenderer {
             views.setInt(R.id.widget_avatar, "setFlipInterval", frameSet.intervalMs)
             for (bmp in frameSet.frames) {
                 val frame = RemoteViews(context.packageName, R.layout.widget_avatar_frame)
-                frame.setInt(R.id.widget_avatar_frame, "setBackgroundResource", R.drawable.widget_ring_off)
+                frame.setInt(R.id.widget_avatar_frame, "setBackgroundResource", theme.avatarBgRes)
                 frame.setBoolean(R.id.widget_avatar_frame, "setClipToOutline", true)
+                frame.setInt(R.id.widget_avatar_ring, "setBackgroundResource", R.drawable.widget_ring_off)
                 frame.setImageViewBitmap(R.id.widget_avatar_image, bmp)
                 views.addView(R.id.widget_avatar, frame)
             }

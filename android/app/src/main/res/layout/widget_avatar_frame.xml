@@ -3,8 +3,7 @@
     android:id="@+id/widget_avatar_frame"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_ring_on"
-    android:padding="2dp">
+    android:background="@drawable/widget_avatar_bg_abyss">
 
     <ImageView
         android:id="@+id/widget_avatar_image"
@@ -12,4 +11,11 @@
         android:layout_height="match_parent"
         android:contentDescription="@null"
         android:scaleType="centerCrop" />
+
+    <ImageView
+        android:id="@+id/widget_avatar_ring"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/widget_ring_on"
+        android:contentDescription="@null" />
 </FrameLayout>

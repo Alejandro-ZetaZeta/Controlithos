@@ -3,6 +3,6 @@
     <string name="widget_wide_label">Controlithos · Ancho</string>
     <string name="widget_wide_description">Ocupa todo el ancho: GIF del servidor, CPU, RAM, disco, red, temperatura y carga</string>
     <string name="widget_square_label">Controlithos · Cuadrado</string>
-    <string name="widget_square_description">GIF del servidor con CPU y RAM</string>
+    <string name="widget_square_description">GIF del servidor con CPU y RAM (2×3)</string>
     <string name="widget_config_label">Elegir servidor del widget</string>
 </resources>

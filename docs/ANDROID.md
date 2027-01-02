@@ -48,7 +48,7 @@ O de las variables `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSW
 
 Hay dos widgets nativos:
 
-- **Controlithos · Ancho** (5×2 celdas, redimensionable): ocupa todo el ancho y muestra el GIF del servidor asignado, su nombre, estado, CPU, RAM, disco, red (↓/↑), temperatura y carga/swap.
-- **Controlithos · Cuadrado** (2×2 celdas): GIF del servidor asignado, nombre, estado, CPU y RAM.
+- **Controlithos · Ancho** (5×2 celdas, redimensionable): ocupa todo el ancho y muestra el GIF del servidor asignado, su nombre, estado, CPU, RAM, disco, red (↓/↑) y temperatura.
+- **Controlithos · Cuadrado** (2×3 celdas): GIF del servidor asignado, nombre, estado, CPU y RAM.
 
 Cada instancia se asigna a un solo servidor mediante `WidgetConfigActivity` (el selector aparece al añadir el widget y también al mantener pulsado → Reconfigurar). El GIF se decodifica con `Movie`/`ImageDecoder` en fotogramas que rotan dentro de un `ViewFlipper` de `RemoteViews`. Los datos se piden a `/api/v1/status`: al añadir el widget, al pulsar el icono de refresco, cada 60 s desde el hilo de widgets de `AlertService` y, como respaldo, cada 30 min con `updatePeriodMillis`. La última muestra se guarda en `SharedPreferences` para pintar el widget al instante y conservar los últimos valores si el servidor no responde. Al tocar el widget se abre el dashboard de ese servidor.
